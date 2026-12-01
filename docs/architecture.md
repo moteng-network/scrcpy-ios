@@ -43,7 +43,7 @@ Android 使用自签名服务证书，证书接收规则按 AOSP ADB 实现；An
 
 ## 缩放、平移与画中画
 
-缩放和平移只改变本机显示：`CanvasView` 以「适应屏幕」矩形为基准，缩放并平移后得到实际显示矩形，`AVSampleBufferDisplayLayer` 的 frame 与触摸坐标都基于同一矩形。双指平移只在放大后启用，开始前先释放已发给远端的触点；单指仍作为远端触摸。画中画用 `AVPictureInPictureController` 呈现同一个 `AVSampleBufferDisplayLayer`，需要 `audio` 后台模式；无声音转发时进入画中画会临时激活播放音频会话以维持后台解码。iOS 的 SampleBuffer 画中画不支持可靠的切后台自动进入，改为由托盘按钮手动进入；切后台（未在画中画中）则断开并在回前台时用原配置自动重连。
+缩放和平移只改变本机显示：`CanvasView` 以「适应屏幕」矩形为基准，缩放并平移后得到实际显示矩形，`AVSampleBufferDisplayLayer` 的 frame 与触摸坐标都基于同一矩形。地图复用同一解码器输出，通过独立显示层呈现完整画面，展开时才向该显示层送帧。视野框由实际画面和可视区的交集计算。地图手势只调整本机视野，主画面的单指和双指事件按缩放后的坐标发送给远端。画中画用 `AVPictureInPictureController` 呈现同一个 `AVSampleBufferDisplayLayer`，需要 `audio` 后台模式；无声音转发时进入画中画会临时激活播放音频会话以维持后台解码。iOS 的 SampleBuffer 画中画不支持可靠的切后台自动进入，改为由托盘按钮手动进入；切后台（未在画中画中）则断开并在回前台时用原配置自动重连。
 
 ## 边界与背压
 

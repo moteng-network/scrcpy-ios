@@ -39,6 +39,63 @@ final class TrayLayoutUITests: XCTestCase {
         XCTAssertTrue(restored.waitForExistence(timeout:15));XCTAssertEqual(restored.frame.maxX,saved.maxX,accuracy:4);XCTAssertEqual(restored.frame.midY,saved.midY,accuracy:4)
         snapshot("tray-edge-restored")
     }
+    func testZoomOverviewControlsViewport() {
+        let environment = ProcessInfo.processInfo.environment
+        let host = environment["SCRCPY_TEST_HOST"] ?? environment["TEST_RUNNER_SCRCPY_TEST_HOST"]
+        let app: XCUIApplication
+        if let host {
+            app = XCUIApplication()
+            app.launchArguments = ["--ui-test-reset", "--autoconnect", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+            app.launchEnvironment["SCRCPY_TEST_HOST"] = host
+            app.launchEnvironment["SCRCPY_TEST_PORT"] = environment["SCRCPY_TEST_PORT"] ?? environment["TEST_RUNNER_SCRCPY_TEST_PORT"] ?? "5555"
+            app.launch()
+            let state = app.staticTexts["connectionState"]
+            let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "ready"), object: state)
+            XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 65), .completed)
+        } else {
+            app = launch(mirror: true)
+        }
+        let map = app.descendants(matching: .any).matching(identifier: "zoomMapViewport").firstMatch
+        let collapse = app.buttons["zoomMapCollapse"], expand = app.buttons["zoomMapExpand"]
+        XCTAssertFalse(map.isHittable)
+        app.buttons["trayToggle"].tap()
+        app.buttons["trayPin"].tap()
+        app.buttons["trayZoomIn"].tap()
+        XCTAssertTrue(map.waitForExistence(timeout: 5))
+        XCTAssertLessThan(map.frame.midX, app.frame.midX)
+        XCTAssertGreaterThan(map.frame.midY, app.frame.midY)
+        snapshot("zoom-overview-expanded")
+        let start = map.value as? String
+        map.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12)).tap()
+        XCTAssertNotEqual(map.value as? String, start)
+        let percent = app.staticTexts["trayZoomPercent"].label
+        map.pinch(withScale: 1.6, velocity: 1)
+        XCTAssertNotEqual(app.staticTexts["trayZoomPercent"].label, percent)
+        let move = app.descendants(matching: .any).matching(identifier: "zoomMapDrag").firstMatch
+        let head = move.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let before = map.frame
+        head.press(forDuration: 0.1, thenDragTo: head.withOffset(CGVector(dx: 42, dy: -70)))
+        XCTAssertEqual(map.frame.minX - before.minX, 42, accuracy: 5)
+        XCTAssertEqual(map.frame.minY - before.minY, -70, accuracy: 5)
+        collapse.tap()
+        XCTAssertTrue(expand.exists)
+        XCTAssertFalse(map.isHittable)
+        expand.tap()
+        XCTAssertEqual(map.frame.minX - before.minX, 42, accuracy: 5)
+        if host != nil {
+            app.buttons["trayPin"].tap()
+            app.buttons["trayToggle"].tap()
+            let surface = app.descendants(matching: .any).matching(identifier: "remoteSurface").firstMatch
+            let view = map.value as? String
+            surface.pinch(withScale: 1.5, velocity: 1)
+            XCTAssertEqual(map.value as? String, view)
+            app.buttons["trayToggle"].tap()
+        }
+        app.buttons["trayFit"].tap()
+        XCTAssertFalse(map.isHittable)
+        XCTAssertFalse(expand.isHittable)
+    }
+
     func testApplicationSettingsUseAvailableHeight() {
         let app = launch()
         XCTAssertTrue(app.buttons["appSettings"].waitForExistence(timeout:15))

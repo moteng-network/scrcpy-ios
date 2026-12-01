@@ -5,6 +5,10 @@ import ScrcpyCore
 
 final class VideoRenderer {
     let layer = AVSampleBufferDisplayLayer()
+    let overview = AVSampleBufferDisplayLayer()
+    private let overviewLock = NSLock()
+    private var overviewVisible = false
+    private var latest: CMSampleBuffer?
     var onFirstFrame: (() -> Void)?
     var onError: ((String) -> Void)?
     private let queue = DispatchQueue(label: "scrcpy.video.decode", qos: .userInteractive)
@@ -13,7 +17,16 @@ final class VideoRenderer {
     private var sets: [Int: Data] = [:]
     private let hevc: Bool
     private var stopped = false, decoded = false
-    init(codec: String) { hevc = codec == "h265"; layer.videoGravity = .resizeAspect; layer.backgroundColor = CGColor(gray: 0, alpha: 1) }
+    init(codec: String) { hevc = codec == "h265"; layer.videoGravity = .resizeAspect; layer.backgroundColor = CGColor(gray: 0, alpha: 1); overview.videoGravity = .resizeAspect }
+    func setOverviewVisible(_ visible: Bool) {
+        overviewLock.lock()
+        defer { overviewLock.unlock() }
+        guard overviewVisible != visible else { return }
+        overviewVisible = visible
+        if visible, let latest { overview.enqueue(latest) }
+        if !visible { overview.flushAndRemoveImage() }
+    }
+
     func consume(_ frame: VideoFrame) {
         queue.sync {
             guard !stopped else { return }
@@ -73,8 +86,21 @@ final class VideoRenderer {
         if let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: true) as? [NSMutableDictionary], let first = attachments.first { first[kCMSampleAttachmentKey_DisplayImmediately] = true }
         if layer.status == .failed { layer.flush() }
         layer.enqueue(sample)
+        overviewLock.lock()
+        latest = sample
+        if overviewVisible {
+            if overview.status == .failed { overview.flush() }
+            overview.enqueue(sample)
+        }
+        overviewLock.unlock()
         if !decoded { decoded = true; onFirstFrame?() }
     }
     private func check(_ status: OSStatus) throws { if status != noErr { throw ScrcpyError.message("VideoToolbox error: \(status)") } }
-    func stop() { queue.async { [self] in stopped = true; if let decoder { VTDecompressionSessionWaitForAsynchronousFrames(decoder); VTDecompressionSessionInvalidate(decoder); self.decoder = nil }; layer.flushAndRemoveImage() } }
+    func stop() { queue.async { [self] in stopped = true; if let decoder { VTDecompressionSessionWaitForAsynchronousFrames(decoder); VTDecompressionSessionInvalidate(decoder); self.decoder = nil }; layer.flushAndRemoveImage()
+        overviewLock.lock()
+        overviewVisible = false
+        latest = nil
+        overview.flushAndRemoveImage()
+        overviewLock.unlock()
+    } }
 }

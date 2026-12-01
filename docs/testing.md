@@ -148,3 +148,7 @@ UI 新增 `testNewLocalAddressesAndProxyProfile` 与 `testOutsideTapAndEdgeHandl
 最终配置专项在 iPhone / iPad 各退出 0：本机 IPv4 / IPv6 列表实际选择、完整地址编辑、新建保留保存列表、带图标保存，以及已启用的 SOCKS5 地址 / 端口 / 可选凭据保存并重载。两种尺寸的四项托盘检查与配置检查分段完成，不将早期失败整轮记为成功。
 
 本轮未重复 iOS → Ace / Redmi 的实体远控、亮屏、声音与无线配对专项。Apple 平台代理测试使用本地测试 Socket；Android 另有经 HTTP CONNECT / SOCKS5 的真实视频验收。HTTPS 网络测试覆盖发起 TLS 并拒绝明文端点，未使用公共 HTTPS 代理做联网验收；生产配置保留系统证书校验。
+
+## 1.2.0（8）放大地图
+
+iPhone 和 iPad 模拟器均通过 `testZoomOverviewControlsViewport`，覆盖默认位置、视野移动、地图内双指缩放、标题拖动、收起重开及适应屏幕后隐藏。iPhone 另连接专用 Android 测试端完成同一轮检查。截图确认地图显示完整视频，探针只记录了一次来自主画面的双指操作，地图内的点击、拖动和捏合未到达被控端。
