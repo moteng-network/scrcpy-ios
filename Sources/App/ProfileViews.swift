@@ -7,7 +7,7 @@ struct SaveProfile: View {
     @State private var name = ""
     @FocusState private var focused: Bool
     var body: some View {
-        SheetPanel(title:L("保存连接配置","Save connection profile"),subtitle:L("保存地址、画面与全部控制设置，同名配置会更新。","Save the address, video and control settings. An existing name will be updated."),model:model) {
+        SheetPanel(title:L("保存连接配置","Save connection profile"),subtitle:L("保存地址、代理、画面与全部控制设置，同名配置会更新。","Save the address, proxy, video and control settings. An existing name will be updated."),model:model) {
             TextField(L("配置名称","Profile name"),text:$name).textInputAutocapitalization(.never).padding(14).background(Theme.field).clipShape(RoundedRectangle(cornerRadius:13)).focused($focused).accessibilityIdentifier("profileName")
         } footer: { HStack { Button(L("取消","Cancel")) { dismiss() }.buttonStyle(AppButton()); Button(L("保存","Save")) { if model.save(name:name) { dismiss() } }.buttonStyle(AppButton(primary:true)).accessibilityIdentifier("saveConfirm") } }
         .onAppear { name=model.profile.name; focused=true }

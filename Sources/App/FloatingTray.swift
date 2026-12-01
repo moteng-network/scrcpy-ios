@@ -13,6 +13,10 @@ struct FloatingTray: View {
     @AppStorage("controls.tray.pinned") private var pinned = false
     @AppStorage("controls.tray.more") private var more = false
     @State private var confirmDisconnect = false
+    @AppStorage("controls.tray.left") private var leftEdge = false
+    @AppStorage("controls.tray.handleY") private var handleY = -1.0
+    @State private var handleDragY: CGFloat?
+    @State private var handleDragStart: CGFloat?
     // The top-right corner stays in place when expanding, collapsing or pinning.
     @AppStorage("controls.tray.anchorX") private var anchorX = -1.0
     @AppStorage("controls.tray.anchorY") private var anchorY = -1.0
@@ -21,37 +25,42 @@ struct FloatingTray: View {
     @Namespace private var dragSpace
 
     private func traySize(in size: CGSize) -> CGSize {
-        let expanded = open || pinned
-        let panelWidth = min(224,max(0,size.width-38))
-        let panelHeight = 70 + min(actionsHeight,max(0,size.height-70))
-        return CGSize(width:(expanded ? panelWidth : 0) + (pinned ? 0 : 32) + (expanded && !pinned ? 6 : 0),
-                      height:expanded ? panelHeight : 56)
+        CGSize(width:min(224,max(0,size.width-38)),height:70 + min(actionsHeight,max(0,size.height-70)))
     }
     private func clamp(_ point: CGPoint, in size: CGSize) -> CGPoint {
-        let panelSize = traySize(in:size)
-        return CGPoint(x:min(size.width,max(min(panelSize.width,size.width),point.x)),
-                y:min(max(0,size.height-panelSize.height),max(0,point.y)))
+        let panel = traySize(in:size)
+        return CGPoint(x:min(size.width,max(panel.width,point.x)),y:min(max(0,size.height-panel.height),max(0,point.y)))
+    }
+    private func barY(in size: CGSize) -> CGFloat {
+        min(max(0,size.height-56),max(0,handleDragY ?? (handleY >= 0 ? CGFloat(handleY)*size.height : (size.height-56)/2)))
+    }
+    private func edgeAnchor(in size: CGSize) -> CGPoint {
+        clamp(CGPoint(x:leftEdge ? 38+traySize(in:size).width : size.width-38,y:barY(in:size)),in:size)
     }
     private func restingAnchor(in size: CGSize) -> CGPoint {
-        let saved = anchorX >= 0 && anchorY >= 0
-            ? CGPoint(x:size.width*CGFloat(anchorX),y:size.height*CGFloat(anchorY))
-            : CGPoint(x:size.width,y:max(0,(size.height-traySize(in:size).height)/2))
-        return clamp(saved,in:size)
+        anchorX >= 0 && anchorY >= 0 ? clamp(CGPoint(x:size.width*CGFloat(anchorX),y:size.height*CGFloat(anchorY)),in:size) : edgeAnchor(in:size)
     }
-    private func drag(in size: CGSize, minimumDistance: CGFloat = 0) -> some Gesture {
-        // The coordinate space must belong to the stationary container, never the moving handle.
-        DragGesture(minimumDistance:minimumDistance,coordinateSpace:.named(dragSpace))
-            .updating($translation) { value, state, transaction in
-                transaction.disablesAnimations = true
-                state = value.translation
-            }
-            .onEnded { value in
-                let start = restingAnchor(in:size)
-                let point = clamp(CGPoint(x:start.x+value.translation.width,y:start.y+value.translation.height),in:size)
-                if size.width > 0 && size.height > 0 {
-                    anchorX = Double(point.x/size.width)
-                    anchorY = Double(point.y/size.height)
-                }
+    private func saveAnchor(_ point: CGPoint, in size: CGSize) {
+        guard size.width > 0 && size.height > 0 else { return }
+        anchorX=Double(point.x/size.width);anchorY=Double(point.y/size.height)
+    }
+    private func drag(in size: CGSize) -> some Gesture {
+        DragGesture(minimumDistance:0,coordinateSpace:.named(dragSpace))
+            .updating($translation) { value,state,transaction in transaction.disablesAnimations=true;state=value.translation }
+            .onEnded { value in let start=restingAnchor(in:size);saveAnchor(clamp(CGPoint(x:start.x+value.translation.width,y:start.y+value.translation.height),in:size),in:size) }
+    }
+    private func barDrag(in size: CGSize) -> some Gesture {
+        DragGesture(minimumDistance:6,coordinateSpace:.named(dragSpace))
+            .onChanged { value in
+                if handleDragStart == nil { handleDragStart=barY(in:size);open=false }
+                handleDragY=min(max(0,size.height-56),max(0,(handleDragStart ?? 0)+value.translation.height))
+                // A middle band keeps the handle from alternating sides near the center.
+                if value.location.x < size.width*0.35 { leftEdge=true }
+                else if value.location.x > size.width*0.65 { leftEdge=false }
+            }.onEnded { value in
+                if value.location.x < size.width*0.35 { leftEdge=true } else if value.location.x > size.width*0.65 { leftEdge=false }
+                let y=min(max(0,size.height-56),max(0,(handleDragStart ?? barY(in:size))+value.translation.height))
+                if size.height > 0 { handleY=Double(y/size.height) };handleDragY=nil;handleDragStart=nil
             }
     }
     private func button(_ text: String, icon: String, id: String, iconOnly: Bool = false, danger: Bool = false, disabled: Bool = false, action: @escaping () -> Void) -> some View {
@@ -133,25 +142,70 @@ struct FloatingTray: View {
     }
     var body: some View {
         GeometryReader { geometry in
-            let start = restingAnchor(in:geometry.size)
-            let point = clamp(CGPoint(x:start.x+translation.width,y:start.y+translation.height),in:geometry.size)
-            HStack(spacing:6) {
-                if open || pinned { panel(in:geometry.size) }
+            let size=geometry.size
+            let origin=geometry.frame(in:.global).origin
+            let start=restingAnchor(in:size)
+            let point=clamp(CGPoint(x:start.x+translation.width,y:start.y+translation.height),in:size)
+            let panelRect=CGRect(x:origin.x+point.x-traySize(in:size).width,y:origin.y+point.y,width:traySize(in:size).width,height:traySize(in:size).height)
+            let handleRect=CGRect(x:origin.x+(leftEdge ? 0 : max(0,size.width-24)),y:origin.y+barY(in:size),width:24,height:56)
+            ZStack(alignment:.topLeading) {
+                if open || pinned {
+                    panel(in:size)
+                        .offset(x:point.x-traySize(in:size).width,y:point.y)
+                }
                 if !pinned {
-                    Button { open.toggle() } label: {
-                        Image(systemName:open ? "chevron.right" : "chevron.left")
-                            .font(.system(size:13,weight:.bold)).frame(width:32,height:56)
-                            .foregroundStyle(.white).background(Theme.card.opacity(0.96)).clipShape(RoundedRectangle(cornerRadius:8))
+                    Button {
+                        if !open { saveAnchor(edgeAnchor(in:size),in:size) };open.toggle()
+                    } label: {
+                        Image(systemName:open ? (leftEdge ? "chevron.left" : "chevron.right") : (leftEdge ? "chevron.right" : "chevron.left"))
+                            .font(.system(size:13,weight:.bold)).frame(width:24,height:56)
+                            .foregroundStyle(Theme.background).background(Theme.accent).clipShape(RoundedRectangle(cornerRadius:8))
                     }.buttonStyle(.plain).accessibilityLabel(L("快捷操作","Quick actions")).accessibilityIdentifier("trayToggle")
-                        .highPriorityGesture(drag(in:geometry.size,minimumDistance:6))
+                        .highPriorityGesture(barDrag(in:size))
+                        .offset(x:leftEdge ? 0 : max(0,size.width-24),y:barY(in:size))
+                }
+            }.frame(width:size.width,height:size.height,alignment:.topLeading)
+            .onPreferenceChange(TrayActionsHeight.self) { if $0 > 0 { actionsHeight=$0 } }
+            .background(TrayOutsideTap(enabled:open && !pinned && !model.pipActive,excluded:[panelRect,handleRect]) { open=false }.allowsHitTesting(false))
+            .onAppear {
+                if !UserDefaults.standard.bool(forKey:"controls.tray.edgeInitialized") {
+                    handleY=anchorY
+                    if open && !pinned && anchorX >= 0 && size.width > 0 { anchorX=max(0,anchorX-38/Double(size.width)) }
+                    UserDefaults.standard.set(true,forKey:"controls.tray.edgeInitialized")
                 }
             }
-            .frame(width:traySize(in:geometry.size).width,height:traySize(in:geometry.size).height)
-            .offset(x:point.x-traySize(in:geometry.size).width,y:point.y)
-            .onPreferenceChange(TrayActionsHeight.self) { if $0 > 0 { actionsHeight = $0 } }
-            .transaction { $0.disablesAnimations = true }
-        }
-        .coordinateSpace(name:dragSpace)
+            .transaction { $0.disablesAnimations=true }
+        }.coordinateSpace(name:dragSpace)
         .overlay { if confirmDisconnect { ConfirmCard(title:L("断开连接？","Disconnect?"),message:L("确认结束当前远控会话。","End this remote-control session?"),actionTitle:L("确认断开","Disconnect"),cancel:{confirmDisconnect=false},action:{confirmDisconnect=false;model.disconnect()}) } }
     }
+}
+
+/// Observe window taps without intercepting buttons or remote touches underneath.
+private struct TrayOutsideTap: UIViewRepresentable {
+    var enabled: Bool
+    var excluded: [CGRect]
+    var outside: () -> Void
+    final class Marker: UIView {
+        weak var coordinator: Coordinator?
+        override func didMoveToWindow(){super.didMoveToWindow();coordinator?.attach(window)}
+    }
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var enabled=false,excluded=[CGRect](),outside:(()->Void)?
+        weak var window: UIWindow?
+        lazy var tap=UITapGestureRecognizer(target:self,action:#selector(tapped))
+        func attach(_ next:UIWindow?){
+            guard window !== next else { return };window?.removeGestureRecognizer(tap);window=next
+            tap.cancelsTouchesInView=false;tap.delaysTouchesBegan=false;tap.delaysTouchesEnded=false;tap.delegate=self;next?.addGestureRecognizer(tap)
+        }
+        @objc private func tapped(){if enabled { outside?() }}
+        func gestureRecognizer(_ gestureRecognizer:UIGestureRecognizer,shouldReceive touch:UITouch)->Bool {
+            guard enabled,let window else { return false };let point=touch.location(in:window)
+            return !excluded.contains(where:{$0.contains(point)})
+        }
+        func gestureRecognizer(_ gestureRecognizer:UIGestureRecognizer,shouldRecognizeSimultaneouslyWith other:UIGestureRecognizer)->Bool{true}
+    }
+    func makeCoordinator()->Coordinator{Coordinator()}
+    func makeUIView(context:Context)->Marker{let view=Marker();view.isUserInteractionEnabled=false;view.coordinator=context.coordinator;return view}
+    func updateUIView(_ view:Marker,context:Context){context.coordinator.enabled=enabled;context.coordinator.excluded=excluded;context.coordinator.outside=outside;context.coordinator.attach(view.window)}
+    static func dismantleUIView(_ view:Marker,coordinator:Coordinator){coordinator.attach(nil)}
 }

@@ -11,7 +11,7 @@ Version 1.1.0 adds the quick-action tray, zoom, Picture in Picture, full-height 
 Apple silicon Macs (M1 or later, macOS 13+) can install the same iOS app from the App Store and run it as an iPad app. Full functionality has not yet been tested on a physical Mac. See [Support](https://scrcpy.oh-my-term.cn/support.html) for installation and purchase details.
 
 - Android 11+ wireless debugging: QR code / six-digit pairing code, TLS 1.3 connections, and a customizable client name.
-- Multiple connection profiles, including host, port, video quality and control options.
+- Multiple connection profiles, including host, port, video quality, control options, and optional HTTP(S) / SOCKS5 proxies.
 - H.264 / H.265 video, touch, multitouch, Back / Home / Recents.
 - Six-row QWERTY keyboard: two control rows, three letter/symbol rows, and a bottom row with Space and Enter. Ctrl / Alt / Shift / Win / Fn; swipe up for symbols, down for capitals.
 - Inward edge gestures: either side for Back, bottom for Home, top for Quick Settings. Adaptive landscape layout, optional orientation sync and manual rotation.

@@ -26,11 +26,15 @@ final class SocketTransport {
     private let tlsLock = NSLock(), rawWriteLock = NSLock()
     private var tls: AdbTLS?
     let connection: NWConnection
+    private let destinationHost: String, destinationPort: Int, proxy: ProxySettings
     private let queue = DispatchQueue(label: "scrcpy.socket")
-    init(host: String, port: Int) throws {
-        guard let port = NWEndpoint.Port(rawValue: UInt16(exactly: port) ?? 0), port.rawValue != 0 else { throw ScrcpyError.message("Invalid port") }
-        let params = NWParameters.tcp; params.prohibitedInterfaceTypes = []
-        connection = NWConnection(host: NWEndpoint.Host(host), port: port, using: params)
+    init(host: String, port: Int, proxy: ProxySettings = ProxySettings()) throws {
+        self.destinationHost = host; self.destinationPort = port; self.proxy = proxy
+        try proxy.validate()
+        let endpointHost = proxy.enabled ? proxy.host : host, endpointPort = proxy.enabled ? proxy.port : port
+        guard let port = NWEndpoint.Port(rawValue: UInt16(exactly: endpointPort) ?? 0), port.rawValue != 0 else { throw ScrcpyError.message("Invalid port") }
+        let params = proxy.enabled && proxy.type == "https" ? NWParameters.tls : NWParameters.tcp; params.prohibitedInterfaceTypes = []
+        connection = NWConnection(host: NWEndpoint.Host(endpointHost), port: port, using: params)
     }
     func connect() throws {
         let ready = DispatchSemaphore(value: 0); let lock = NSLock(); var result: Error?; var finished = false
@@ -46,7 +50,19 @@ final class SocketTransport {
         }
         connection.start(queue: queue)
         guard ready.wait(timeout: .now() + 10) == .success else { connection.cancel(); throw ScrcpyError.message("ADB TCP connection timed out") }
-        if let error = lock.withValue({ result }) { throw error }
+        if let error = lock.withValue({ result }) {
+            if proxy.enabled { if let network = error as? NWError, case .tls = network { throw ProxyFailure.tls }; throw ProxyFailure.transport }
+            throw error
+        }
+        if proxy.enabled {
+            let deadline = DispatchWorkItem { [weak self] in self?.close() }
+            DispatchQueue.global().asyncAfter(deadline: .now() + 10, execute: deadline)
+            defer { deadline.cancel() }
+            do { try ProxyHandshake.negotiate(proxy, host: destinationHost, port: destinationPort, read: { length in
+                var out = Data(); while out.count < length { out += try self.rawRead(length - out.count) }; return out
+            }, write: { try self.rawWrite($0) }) }
+            catch { close(); throw error }
+        }
     }
     private func rawRead(_ maximum: Int) throws -> Data {
         let done = DispatchSemaphore(value:0); var bytes: Data?; var failure: Error?
@@ -109,7 +125,7 @@ public final class AdbConnection {
     private var closed = false
     public private(set) var maxData = 256 * 1024
     public var onClose: ((Error) -> Void)?
-    public init(host: String, port: Int, identity: AdbIdentity, clientName: String = "scrcpy-ios") throws { self.clientName = clientName; transport = try SocketTransport(host: host, port: port); self.identity = identity }
+    public init(host: String, port: Int, identity: AdbIdentity, clientName: String = "scrcpy-ios", proxy: ProxySettings = ProxySettings()) throws { self.clientName = clientName; transport = try SocketTransport(host: host, port: port, proxy: proxy); self.identity = identity }
     public func connect() throws {
         try transport.connect()
         let timeout = DispatchWorkItem { [weak self] in self?.close() }

@@ -48,10 +48,11 @@ struct FormField: View {
     @Binding var text: String
     var id: String
     var numeric = true
+    var editing: ((Bool) -> Void)? = nil
     var body: some View {
         VStack(alignment:.leading,spacing:7) {
             Text(title).font(.system(size:12)).foregroundStyle(Theme.muted)
-            TextField(title,text:$text).keyboardType(numeric ? .numberPad : .URL).textInputAutocapitalization(.never).autocorrectionDisabled().font(.system(size:16,design:.rounded)).padding(12).background(Theme.field).clipShape(RoundedRectangle(cornerRadius:12)).accessibilityIdentifier(id)
+            TextField(title,text:$text,onEditingChanged:{ editing?($0) }).keyboardType(numeric ? .numberPad : .URL).textInputAutocapitalization(.never).autocorrectionDisabled().font(.system(size:16,design:.rounded)).padding(12).background(Theme.field).clipShape(RoundedRectangle(cornerRadius:12)).accessibilityIdentifier(id)
         }
     }
 }
@@ -102,6 +103,9 @@ struct ConfirmCard: View {
 }
 struct RootView: View {
     @ObservedObject var model: AppModel
+    @State private var proxyExpanded = false
+    @State private var showLocalIPs = false
+    @State private var localIPs: [LocalAddress] = []
     @State private var appSettings = false
     @State private var profiles = false
     @State private var save = false
@@ -122,6 +126,9 @@ struct RootView: View {
         .sheet(isPresented:$pairing) { PairingView(model:model).presentationDetents([.large]) }
         .sheet(isPresented:$text) { TextEditorSheet(model:model).presentationDetents([.medium,.large]) }
         .onChange(of:model.active) { if !$0 { runtime=false; text=false } }
+        .onChange(of:model.profile.id) { _ in if !model.active && !model.profile.name.isEmpty { proxyExpanded=model.profile.proxy.enabled } }
+        .onAppear { proxyExpanded=model.profile.proxy.enabled }
+        .onChange(of:model.host) { _ in showLocalIPs=false }
     }
     private var form: some View {
         SettingsScroll(cueID:"formScrollHint") {
@@ -150,15 +157,61 @@ struct RootView: View {
     private var connectionCard: some View {
         AppCard {
             Text(model.profile.name.isEmpty ? L("连接配置","Connection profile") : model.profile.name).font(.system(size:12)).foregroundStyle(Theme.muted)
-            HStack { Button { profiles=true } label: { Label(L("切换配置","Switch profile"),systemImage:"chevron.down") }.buttonStyle(AppButton()).accessibilityIdentifier("profilePicker")
-                Button(L("保存配置","Save profile")) { save=true }.buttonStyle(AppButton()).accessibilityIdentifier("saveProfile") }
-            HStack(alignment:.bottom,spacing:10) {
-                FormField(title:L("设备 IP / 主机名","Device IP / hostname"),text:model.hostBinding(),id:"host",numeric:false)
-                FormField(title:L("ADB 端口","ADB port"),text:model.portBinding(),id:"port").frame(width:105)
+            HStack(spacing:6) {
+                Button { profiles=true } label: { Label(L("切换","Load"),systemImage:"chevron.down") }.buttonStyle(AppButton()).accessibilityIdentifier("profilePicker")
+                Button { model.newProfile(); proxyExpanded=false; showLocalIPs=false } label: { Label(L("新建","New"),systemImage:"plus") }.buttonStyle(AppButton()).accessibilityIdentifier("newProfile")
+                Button { save=true } label: { Label(L("保存","Save"),systemImage:"square.and.arrow.down") }.buttonStyle(AppButton()).accessibilityIdentifier("saveProfile")
             }
+            // Keep the fit decision independent of typed host length, preserving the focused field.
+            ViewThatFits(in:.horizontal) {
+                HStack(alignment:.top,spacing:10) { hostField.frame(minWidth:130); portAndProxy }.frame(minWidth:285,idealWidth:285,maxWidth:.infinity)
+                VStack(alignment:.leading,spacing:10) { hostField; portAndProxy }
+            }
+            if showLocalIPs { localIPList }
+            if proxyExpanded { proxyFields }
             Button { pairing=true } label: { Label(L("无线调试配对","Pair wireless debugging"),systemImage:"qrcode").frame(maxWidth:.infinity) }.buttonStyle(AppButton()).accessibilityIdentifier("pairDevice")
             Text(L("首次连接，请在 Android 上允许调试。","Allow debugging on Android when connecting for the first time.")).font(.system(size:11)).foregroundStyle(Theme.muted)
         }
+    }
+    private var hostField: some View {
+        FormField(title:L("设备 IP / 主机名","Device IP / hostname"),text:model.hostBinding(),id:"host",numeric:false,editing:{ focused in
+            showLocalIPs=focused; if focused { localIPs=LocalAddress.all() }
+        }).simultaneousGesture(TapGesture().onEnded { localIPs=LocalAddress.all(); showLocalIPs=true })
+    }
+    private var localIPList: some View {
+        ScrollView {
+            VStack(alignment:.leading,spacing:0) {
+                ForEach(localIPs) { address in
+                    Button { model.hostBinding().wrappedValue=address.address;showLocalIPs=false } label: {
+                        VStack(alignment:.leading,spacing:3) { Text(address.address).font(.system(size:12)).lineLimit(2);Text(address.interface).font(.system(size:10)).foregroundStyle(Theme.muted) }.foregroundStyle(.white).padding(10).frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
+                    }.buttonStyle(.plain).accessibilityIdentifier("localIP."+address.id)
+                }
+            }
+        }.frame(maxHeight:160).background(Theme.field).clipShape(RoundedRectangle(cornerRadius:10)).accessibilityIdentifier("localAddresses")
+    }
+    private var portAndProxy: some View {
+        HStack(alignment:.bottom,spacing:6) {
+            FormField(title:L("ADB 端口","ADB port"),text:model.portBinding(),id:"port").frame(width:85)
+            Button { proxyExpanded.toggle() } label: { Image(systemName:"network").foregroundStyle(model.profile.proxy.enabled ? Theme.accent : .white).frame(width:40,height:44).background(Theme.field).clipShape(RoundedRectangle(cornerRadius:12)) }
+                .buttonStyle(.plain).accessibilityLabel(L("代理","Proxy")).accessibilityIdentifier("proxyToggle")
+        }
+    }
+    private var proxyFields: some View {
+        VStack(alignment:.leading,spacing:10) {
+            Toggle(L("使用代理","Use proxy"),isOn:model.proxyEnabled()).accessibilityIdentifier("proxyEnabled")
+            Picker(L("代理类型","Proxy type"),selection:model.proxyString(\.type)) { Text("HTTP").tag("http");Text("HTTPS").tag("https");Text("SOCKS5").tag("socks5") }.pickerStyle(.segmented).accessibilityIdentifier("proxyType")
+            HStack(alignment:.bottom,spacing:10) {
+                FormField(title:L("代理地址","Proxy host"),text:model.proxyString(\.host),id:"proxyHost",numeric:false)
+                FormField(title:L("代理端口","Proxy port"),text:model.proxyPortBinding(),id:"proxyPort").frame(width:85)
+            }
+            HStack(alignment:.bottom,spacing:10) {
+                FormField(title:L("用户名（可选）","Username (optional)"),text:model.proxyString(\.username),id:"proxyUsername",numeric:false)
+                VStack(alignment:.leading,spacing:7) {
+                Text(L("密码（可选）","Password (optional)")).font(.system(size:12)).foregroundStyle(Theme.muted)
+                SecureField(L("密码","Password"),text:model.proxyString(\.password)).textInputAutocapitalization(.never).autocorrectionDisabled().padding(12).background(Theme.field).clipShape(RoundedRectangle(cornerRadius:12)).accessibilityIdentifier("proxyPassword")
+                }.frame(maxWidth:.infinity)
+            }
+        }.font(.system(size:14))
     }
     private var videoCard: some View {
         AppCard {

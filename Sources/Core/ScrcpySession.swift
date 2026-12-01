@@ -69,7 +69,7 @@ public final class ScrcpySession {
     private func run() throws {
         let profile = lock.withValue { self.profile }
         onStatus?("Connecting to ADB · allow debugging on Android")
-        let adb = try AdbConnection(host: profile.host, port: profile.port, identity: identity, clientName: clientName)
+        let adb = try AdbConnection(host: profile.host, port: profile.port, identity: identity, clientName: clientName, proxy: profile.proxy)
         try lock.withValue { guard !closing else { throw ScrcpyError.message("Cancelled") }; connection = adb }
         adb.onClose = { [weak self] error in self?.fail(error) }
         try adb.connect(); guard active else { return }

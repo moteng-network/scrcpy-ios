@@ -66,7 +66,7 @@
     <p class="language-note">
      Remote · scrcpy（远控 · scrcpy）
      <br/>
-     更新日期：2026-11-12
+     更新日期：2026-12-01
     </p>
     <h2>
      我们处理什么信息
@@ -77,11 +77,14 @@
         Android；默认关闭。App
         不会将这些内容发送到我们的服务器，也不会自动保存会话录音或录像。
     </p>
+    <p>
+     默认连接不经过代理。你主动启用代理后，会话流量会经你选择的服务器转发，代理凭据仅用于该服务器认证；我们不提供或选择中转服务器。HTTPS 代理连接会验证服务器证书，HTTP / SOCKS5 本身不额外加密传输；无线 ADB 的 TLS 保护仍独立生效。
+    </p>
     <h2>
      保存在设备上的信息
     </h2>
     <p>
-     连接地址、端口、主机名称、画质与控制选项保存在 App 的本地配置中；ADB
+     连接地址、端口、主机名称、画质、控制选项及你填写的代理地址与可选凭据保存在 App 的本地配置中；ADB
         私钥保存在系统
         Keychain（iOS）或应用私有存储（Android），不会发送给远端或上传到我们的服务器。ADB 公钥和本机名称用于远端授权，会发送给你连接的设备，并可能保留在它的授权设备列表中。iOS 的连接配置文件不参与 iCloud
         备份；语言、本机名称等系统偏好可能按系统设置备份。ADB
@@ -143,7 +146,7 @@
     <p class="language-note">
      Remote · scrcpy
      <br/>
-     Last updated: 2026-11-12
+     Last updated: 2026-12-01
     </p>
     <h2>
      What the app processes
@@ -155,12 +158,15 @@
           enable forwarding; it is off by default. The app does not send this
           content to our servers or automatically save session recordings.
     </p>
+    <p>
+     Connections use no proxy by default. If you enable one, session traffic passes through the server you choose and proxy credentials are used only to authenticate to it. We do not provide or select a relay server. HTTPS proxy connections validate the server certificate; HTTP and SOCKS5 do not themselves add encryption. Wireless ADB TLS remains independent of the proxy connection.
+    </p>
     <h2>
      Information stored on your device
     </h2>
     <p>
      Addresses, ports, device names, quality and control preferences are
-          saved locally. ADB private keys are stored in the system Keychain on
+          saved locally, together with any proxy address and optional credentials you enter. ADB private keys are stored in the system Keychain on
           iOS, or app-private storage on Android. The private key is never transmitted. Your ADB public key and device name are sent to the device you authorize and may remain in its authorized-device list. iOS connection-profile files are excluded from iCloud
           backup; system preferences such as language and this device’s name may
           be backed up according to system settings, and its private key is

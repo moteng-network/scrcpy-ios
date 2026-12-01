@@ -8,6 +8,19 @@ func L(_ chinese: String, _ english: String) -> String {
     return (preference == "zh" || preference == "system" && Locale.preferredLanguages.first?.hasPrefix("zh") == true) ? chinese : english
 }
 
+private func userMessage(_ error: Error) -> String {
+    guard let proxy = error as? ProxyFailure else { return error.localizedDescription }
+    switch proxy {
+    case .transport: return L("无法连接代理服务器","Could not connect to the proxy server")
+    case .tls: return L("无法建立安全代理连接，请检查地址和证书","Secure proxy connection failed; check the address and certificate")
+    case .settings: return L("请输入有效的代理地址、类型和端口","Enter a valid proxy type, host and port")
+    case .credentials: return L("代理凭据无效：用户名不能含冒号，每项最多 255 字节","Invalid proxy credentials: no colon in username, at most 255 bytes each")
+    case .authentication: return L("代理认证失败，请检查用户名和密码","Proxy authentication failed; check username and password")
+    case .connection: return L("代理无法连接目标设备","Proxy could not connect to the target device")
+    case .response, .headerTooLarge: return L("代理响应无效","Invalid proxy response")
+    case .target: return L("代理不支持此目标地址","The proxy cannot use this target address")
+    }
+}
 private struct SavedProfiles: Codable { var last = Profile(); var profiles: [Profile] = [] }
 private final class ProfileStore {
     let directory: URL
@@ -25,6 +38,7 @@ private final class ProfileStore {
     @Published var profile = Profile()
     @Published var host = ""
     @Published var port = "5555"
+    @Published var proxyPort = "1080"
     @Published var size = "1600"
     @Published var bitrate = "6"
     @Published var fps = "60"
@@ -66,7 +80,7 @@ private final class ProfileStore {
             }
             #endif
             let saved = try store.load(); profiles = saved.profiles; apply(saved.last)
-        } catch { notice = L("无法读取已保存配置：", "Cannot read saved profiles: ") + error.localizedDescription }
+        } catch { notice = L("无法读取已保存配置：", "Cannot read saved profiles: ") + userMessage(error) }
         #if DEBUG
         let env = ProcessInfo.processInfo.environment
         if let testHost = env["SCRCPY_TEST_HOST"] { host = testHost; port = env["SCRCPY_TEST_PORT"] ?? "5555"; profile.forwardAudio = env["SCRCPY_TEST_AUDIO"] == "1"; profile.syncRotation = false; if let codec = env["SCRCPY_TEST_CODEC"] { profile.codec = codec } }
@@ -79,9 +93,23 @@ private final class ProfileStore {
     }
     func hostBinding() -> Binding<String> { Binding(get: { self.host }, set: { if self.host != $0 { self.host = $0; self.profile.name = ""; self.profile.id = UUID() } }) }
     func portBinding() -> Binding<String> { Binding(get: { self.port }, set: { if self.port != $0 { self.port = $0; self.profile.name = ""; self.profile.id = UUID() } }) }
+    func newProfile() { apply(Profile()); do { try persist() } catch { notice = userMessage(error) } }
+    private func detachDraft() { profile.name = ""; profile.id = UUID() }
+    func proxyString(_ path: WritableKeyPath<ProxySettings, String>) -> Binding<String> {
+        Binding(get: { self.profile.proxy[keyPath:path] }, set: { value in
+            guard self.profile.proxy[keyPath:path] != value else { return }
+            if path == \.type {
+                let old = self.profile.proxy.type == "https" ? "443" : self.profile.proxy.type == "http" ? "8080" : "1080"
+                if self.proxyPort == old { self.proxyPort = value == "https" ? "443" : value == "http" ? "8080" : "1080" }
+            }
+            self.profile.proxy[keyPath:path] = value; if self.profile.proxy.enabled { self.detachDraft() }
+        })
+    }
+    func proxyEnabled() -> Binding<Bool> { Binding(get: { self.profile.proxy.enabled }, set: { self.profile.proxy.enabled = $0; self.detachDraft() }) }
+    func proxyPortBinding() -> Binding<String> { Binding(get: { self.proxyPort }, set: { self.proxyPort = $0; if self.profile.proxy.enabled { self.detachDraft() } }) }
     private func draft() throws -> Profile {
         guard let port = Int(port), let size = Int(size), let bitrate = Int(bitrate), let fps = Int(fps) else { throw ScrcpyError.message(L("端口与画面参数必须是整数", "Port and video values must be integers")) }
-        var value = profile; value.host = host.trimmingCharacters(in: .whitespacesAndNewlines); value.port = port; value.maxSize = size; value.bitrate = bitrate; value.fps = fps
+        var value = profile; value.proxy.port = Int(proxyPort) ?? 0; value.host = host.trimmingCharacters(in: .whitespacesAndNewlines); value.port = port; value.maxSize = size; value.bitrate = bitrate; value.fps = fps
         try value.validate(); return value
     }
     func quality(_ index: Int) { size = ["1024","1600","2400"][index]; bitrate = ["2","6","12"][index]; fps = ["30","60","60"][index]; profile.codec = "h264" }
@@ -90,20 +118,20 @@ private final class ProfileStore {
         if profile.codec == "h264", let i = values.firstIndex(where: { $0 == (size,bitrate,fps) }) { return [L("省流","Economy"),L("均衡","Balanced"),L("高清","High")][i] }
         return L("自定义","Custom")
     }
-    func apply(_ value: Profile) { profile = value; host = value.host; port = String(value.port); size = String(value.maxSize); bitrate = String(value.bitrate); fps = String(value.fps) }
+    func apply(_ value: Profile) { profile = value; proxyPort = String(value.proxy.port); host = value.host; port = String(value.port); size = String(value.maxSize); bitrate = String(value.bitrate); fps = String(value.fps) }
     @discardableResult func save(name: String) -> Bool {
         do {
             let name = name.trimmingCharacters(in: .whitespacesAndNewlines); guard !name.isEmpty else { throw ScrcpyError.message(L("请输入配置名称", "Enter a profile name")) }
             var value = try draft(); value.name = name
             if let old = profiles.first(where: { $0.name == name }) { value.id = old.id }
             profiles.removeAll { $0.id == value.id || $0.name == name }; profiles.append(value); profile = value; try persist(); return true
-        } catch { notice = error.localizedDescription; return false }
+        } catch { notice = userMessage(error); return false }
     }
-    func delete(_ value: Profile) { profiles.removeAll { $0.id == value.id }; if profile.id == value.id { profile.name = ""; profile.id = UUID() }; do { try persist() } catch { notice = error.localizedDescription } }
+    func delete(_ value: Profile) { profiles.removeAll { $0.id == value.id }; if profile.id == value.id { profile.name = ""; profile.id = UUID() }; do { try persist() } catch { notice = userMessage(error) } }
     private func persist() throws { guard let store else { throw ScrcpyError.message(L("配置存储不可用", "Profile storage unavailable")) }; try store.save(SavedProfiles(last: profile, profiles: profiles)) }
     private func persistRuntime() {
         if let index = profiles.firstIndex(where: { $0.id == profile.id && $0.host == profile.host && $0.port == profile.port }) { profiles[index] = profile }
-        do { try persist() } catch { notice = error.localizedDescription }
+        do { try persist() } catch { notice = userMessage(error) }
     }
     func option(_ keyPath: WritableKeyPath<Profile, Bool>) -> Binding<Bool> { Binding(get: { self.profile[keyPath: keyPath] }, set: { self.setOption(keyPath, value: $0) }) }
     func setOption(_ keyPath: WritableKeyPath<Profile, Bool>, value: Bool) {
@@ -141,7 +169,7 @@ private final class ProfileStore {
                     if allowed { self.begin(value) } else { self.notice = L("请允许录音，或关闭麦克风转发后连接", "Allow microphone access, or turn forwarding off to connect") }
                 } }
             } else { begin(value) }
-        } catch { notice = error.localizedDescription }
+        } catch { notice = userMessage(error) }
     }
     private func begin(_ value: Profile) {
         do {
@@ -179,7 +207,7 @@ private final class ProfileStore {
                 case "Preparing remote services": self.status = L("正在准备远端服务","Preparing remote services")
                 default: self.status = text.hasPrefix("Receiving ") ? L("正在接收画面","Receiving video") : text
                 } } }
-            core.onFailure = { [weak self] error in Task { @MainActor in guard let self, self.generation == token else { return }; self.disconnect(message: error.localizedDescription) } }
+            core.onFailure = { [weak self] error in Task { @MainActor in guard let self, self.generation == token else { return }; self.disconnect(message: userMessage(error)) } }
             core.onWarning = { [weak self] text in Task { @MainActor in guard let self, self.generation == token else { return }; self.notice = text } }
             core.onSettingFailed = { [weak self, weak core] _ in Task { @MainActor in
                 guard let self, let core, self.generation == token else { return }
@@ -194,7 +222,7 @@ private final class ProfileStore {
             audio.configure(playback: value.forwardAudio, microphone: value.forwardMic && !value.viewOnly)
             core.orientation(landscape: landscape); core.start()
             DispatchQueue.main.asyncAfter(deadline: .now() + 90) { [weak self] in guard let self, self.generation == token, !self.ready else { return }; self.disconnect(message: L("等待远端画面超时", "Timed out waiting for decoded video")) }
-        } catch { notice = error.localizedDescription }
+        } catch { notice = userMessage(error) }
     }
     func disconnect(message: String? = nil) {
         cancelInput?(); resetModifiers?(); let old = session; session = nil; generation = UUID(); active = false; ready = false; remoteScreenOff = false; keyboardVisible = false
@@ -221,7 +249,7 @@ private final class ProfileStore {
         cancelInput?(); remoteScreenOff = false; session?.pressPowerKey()
     }
     func navigate(_ edge: Int) { switch edge { case 0,1: key(4); case 2: key(3); default: expandSettings() } }
-    func text(_ text: String) { do { try session?.paste(text) } catch { notice = error.localizedDescription } }
+    func text(_ text: String) { do { try session?.paste(text) } catch { notice = userMessage(error) } }
     func paste() { if let text = UIPasteboard.general.string { self.text(text) } }
     func toggleKeyboard() { cancelInput?(); resetModifiers?(); keyboardVisible.toggle() }
     func zoom(_ command: ZoomCommand) { zoomCommand?(command) }

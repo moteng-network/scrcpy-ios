@@ -132,3 +132,19 @@ Apple 服务端最终将 build 5 标为 `VALID`；已核对其 iOS / 1.0.0 / bui
 上述亮屏 / 电源键改动的构建回归：15 项核心测试通过，iPad 与 iPhone 各 2 项相关 UI 测试通过（更多操作按钮可达、仅观看禁用）。开发包已安装；版本由源码摘要和构建时间标记，避免不同实现显示同一版本。
 
 所有者已在 iPad 新包中手动验收并确认本轮功能均无问题，授权合并及正式发布。
+
+## 1.2.0 连接配置与边缘托盘
+
+新增 `ProxyTests` 覆盖 HTTP CONNECT / SOCKS5 认证、IPv6、响应与 ADB 字节边界、失败 / 截断、代理 Profile 编解码与旧配置默认值；纯协议与地址枚举部分可在 Linux Swift 环境中以独立临时 Package 执行，不等同于 Apple Network.framework 的运行验证。
+
+`ProxyTransportTests` 在 Apple 平台使用真实本地 Socket 和 Network.framework，验证 HTTP / SOCKS5 认证隧道及 ADB 数据边界、HTTPS 发起 TLS 并拒绝明文端点。
+
+UI 新增 `testNewLocalAddressesAndProxyProfile` 与 `testOutsideTapAndEdgeHandlePersistence`，分别检查新建 / 保存、本机 IP 选择、代理配置重载，以及点外收起 / 钉住、把手左右吸边、上下移动和重启还原。需要分别在本任务拥有的 iPhone 与 iPad 模拟器运行。
+
+2026-12-01 在隔离构建目录完成 Xcode 模拟器构建与 27 项 macOS 核心测试。iOS 26.5 的专用 iPhone / iPad 模拟器已分别通过四项托盘检查：连续拖动、点外收起与钉住、把手左右贴边 / 上下移动 / 重启还原、面板偏好重启还原，以及横屏设置可达性；测试使用预览模式，不等同于实体 Android 远控验收。
+
+初轮 UI 检查发现 SwiftUI 位移后保存的点击矩形没有更新，拖动后的面板被误判成外部点击；改为由当前锚点和尺寸直接计算。地址行的自适应判断使用固定理想宽度，避免 IPv6 文本长度触发替换输入框。UI 脚本通过系统原生全选菜单替换已有地址，并在输入后立即核对完整字符串；原生代理开关点击右侧控件后立即核对启用值，防止误点标签后继续保存未启用配置。
+
+最终配置专项在 iPhone / iPad 各退出 0：本机 IPv4 / IPv6 列表实际选择、完整地址编辑、新建保留保存列表、带图标保存，以及已启用的 SOCKS5 地址 / 端口 / 可选凭据保存并重载。两种尺寸的四项托盘检查与配置检查分段完成，不将早期失败整轮记为成功。
+
+本轮未重复 iOS → Ace / Redmi 的实体远控、亮屏、声音与无线配对专项。Apple 平台代理测试使用本地测试 Socket；Android 另有经 HTTP CONNECT / SOCKS5 的真实视频验收。HTTPS 网络测试覆盖发起 TLS 并拒绝明文端点，未使用公共 HTTPS 代理做联网验收；生产配置保留系统证书校验。

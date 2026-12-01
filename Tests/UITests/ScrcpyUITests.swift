@@ -6,9 +6,40 @@ final class ScrcpyUITests: XCTestCase {
         let app = XCUIApplication(); app.launchArguments = ["--ui-test-reset","-AppleLanguages","(en)","-AppleLocale","en_US"]; app.launch(); return app
     }
     private func replace(_ field: XCUIElement, _ value: String) {
-        field.tap(); let previous = field.value as? String ?? ""; field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue,count:previous.count)+value)
+        field.tap()
+        let previous=field.value as? String ?? ""
+        if previous == value { return }
+        if !previous.isEmpty && previous != field.placeholderValue {
+            field.press(forDuration:1.1)
+            let selectAll=XCUIApplication().descendants(matching:.any).matching(NSPredicate(format:"label == %@","Select All")).firstMatch
+            if selectAll.waitForExistence(timeout:2) { selectAll.tap() }
+        }
+        field.typeText(value)
     }
     private func snapshot(_ app: XCUIApplication, _ name: String) { let attachment = XCTAttachment(screenshot:XCUIScreen.main.screenshot()); attachment.name=name; attachment.lifetime = .keepAlways; add(attachment) }
+    func testNewLocalAddressesAndProxyProfile() throws {
+        let app=launch();XCTAssertTrue(app.buttons["newProfile"].waitForExistence(timeout:15));XCTAssertEqual(app.buttons["saveProfile"].label,"Save")
+        app.textFields["host"].tap();XCTAssertTrue(app.scrollViews["localAddresses"].waitForExistence(timeout:5))
+        let address=app.buttons.matching(NSPredicate(format:"identifier BEGINSWITH %@","localIP.")).firstMatch
+        XCTAssertTrue(address.exists);address.tap();XCTAssertFalse(app.scrollViews["localAddresses"].exists)
+        replace(app.textFields["host"],"proxy-target.invalid");XCTAssertEqual(app.textFields["host"].value as? String,"proxy-target.invalid")
+        app.buttons["proxyToggle"].tap();XCTAssertTrue(app.switches["proxyEnabled"].waitForExistence(timeout:5));snapshot(app,"proxy-expanded");app.switches["proxyEnabled"].coordinate(withNormalizedOffset:CGVector(dx:0.94,dy:0.5)).tap();XCTAssertEqual(app.switches["proxyEnabled"].value as? String,"1")
+        app.segmentedControls["proxyType"].buttons["SOCKS5"].tap()
+        replace(app.textFields["proxyHost"],"proxy.example");replace(app.textFields["proxyPort"],"1080")
+        let scroll=app.scrollViews.firstMatch
+        for _ in 0..<4 {
+            if app.textFields["proxyUsername"].frame.maxY < scroll.frame.maxY-8 { break }
+            scroll.swipeUp()
+        }
+        replace(app.textFields["proxyUsername"],"test-user");replace(app.secureTextFields["proxyPassword"],"test-pass")
+        for _ in 0..<3 { app.scrollViews.firstMatch.swipeDown() }
+        app.buttons["saveProfile"].tap();replace(app.textFields["profileName"],"Proxy session");app.buttons["saveConfirm"].tap()
+        app.buttons["newProfile"].tap();XCTAssertTrue(["","Device IP / hostname"].contains(app.textFields["host"].value as? String ?? ""))
+        app.buttons["profilePicker"].tap();app.buttons["profile.Proxy session"].tap();app.buttons["useProfile"].tap()
+        XCTAssertEqual(app.textFields["host"].value as? String,"proxy-target.invalid");XCTAssertEqual(app.switches["proxyEnabled"].value as? String,"1")
+        XCTAssertEqual(app.textFields["proxyHost"].value as? String,"proxy.example");XCTAssertEqual(app.textFields["proxyPort"].value as? String,"1080")
+        snapshot(app,"proxy-profile-restored")
+    }
     func testConfigurationAndLanguage() throws {
         let app = launch(); XCTAssertTrue(app.buttons["connect"].waitForExistence(timeout:15))
         replace(app.textFields["host"],"draft-device.example")

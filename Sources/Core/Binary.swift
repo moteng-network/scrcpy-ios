@@ -23,6 +23,7 @@ extension NSLock {
 public struct Profile: Codable, Identifiable, Equatable {
     public var id: UUID = UUID()
     public var name = ""
+    public var proxy = ProxySettings()
     public var host = ""
     public var port = 5555
     public var maxSize = 1600
@@ -39,6 +40,7 @@ public struct Profile: Codable, Identifiable, Equatable {
     public init(from decoder: Decoder) throws {
         self.init(); let values = try decoder.container(keyedBy: CodingKeys.self)
         id = try values.decodeIfPresent(UUID.self, forKey: .id) ?? id
+        proxy = try values.decodeIfPresent(ProxySettings.self, forKey: .proxy) ?? proxy
         name = try values.decodeIfPresent(String.self, forKey: .name) ?? name
         host = try values.decodeIfPresent(String.self, forKey: .host) ?? host
         port = try values.decodeIfPresent(Int.self, forKey: .port) ?? port
@@ -54,6 +56,7 @@ public struct Profile: Codable, Identifiable, Equatable {
         stayAwake = try values.decodeIfPresent(Bool.self, forKey: .stayAwake) ?? stayAwake
     }
     public func validate() throws {
+        try proxy.validate()
         guard !host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !host.contains("://"), !host.contains(where: { $0.isWhitespace || $0 == "/" }), (1...65535).contains(port) else { throw ScrcpyError.message("Invalid host or ADB port") }
         guard (maxSize == 0 || (256...8192).contains(maxSize)), (1...100).contains(bitrate), (1...120).contains(fps), ["h264", "h265"].contains(codec) else { throw ScrcpyError.message("Invalid video settings") }
     }

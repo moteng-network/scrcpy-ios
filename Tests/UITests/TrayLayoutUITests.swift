@@ -19,6 +19,26 @@ final class TrayLayoutUITests: XCTestCase {
         let attachment = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
         attachment.name = name; attachment.lifetime = .keepAlways; add(attachment)
     }
+    func testOutsideTapAndEdgeHandlePersistence() {
+        let app=launch(mirror:true)
+        let toggle=app.buttons["trayToggle"]
+        XCTAssertTrue(toggle.waitForExistence(timeout:15));XCTAssertEqual(toggle.frame.maxX,app.frame.maxX,accuracy:4)
+        toggle.tap()
+        let panel=app.descendants(matching:.any).matching(identifier:"trayDragHandle").firstMatch
+        XCTAssertTrue(panel.waitForExistence(timeout:5))
+        app.coordinate(withNormalizedOffset:CGVector(dx:0.03,dy:0.15)).tap()
+        expectation(for:NSPredicate(format:"exists == false"),evaluatedWith:panel);waitForExpectations(timeout:4)
+        toggle.tap();app.buttons["trayPin"].tap()
+        app.coordinate(withNormalizedOffset:CGVector(dx:0.03,dy:0.15)).tap();XCTAssertTrue(panel.exists)
+        app.buttons["trayPin"].tap();toggle.tap()
+        toggle.coordinate(withNormalizedOffset:CGVector(dx:0.5,dy:0.5)).press(forDuration:0.05,thenDragTo:app.coordinate(withNormalizedOffset:CGVector(dx:0.02,dy:0.65)),withVelocity:.slow,thenHoldForDuration:0.1)
+        XCTAssertEqual(toggle.frame.minX,app.frame.minX,accuracy:4);XCTAssertFalse(panel.exists)
+        toggle.coordinate(withNormalizedOffset:CGVector(dx:0.5,dy:0.5)).press(forDuration:0.05,thenDragTo:app.coordinate(withNormalizedOffset:CGVector(dx:0.98,dy:0.42)),withVelocity:.slow,thenHoldForDuration:0.1)
+        XCTAssertEqual(toggle.frame.maxX,app.frame.maxX,accuracy:4)
+        let saved=toggle.frame;app.terminate();let restored=launch(mirror:true,reset:false).buttons["trayToggle"]
+        XCTAssertTrue(restored.waitForExistence(timeout:15));XCTAssertEqual(restored.frame.maxX,saved.maxX,accuracy:4);XCTAssertEqual(restored.frame.midY,saved.midY,accuracy:4)
+        snapshot("tray-edge-restored")
+    }
     func testApplicationSettingsUseAvailableHeight() {
         let app = launch()
         XCTAssertTrue(app.buttons["appSettings"].waitForExistence(timeout:15))
@@ -43,13 +63,13 @@ final class TrayLayoutUITests: XCTestCase {
         let toggle = app.buttons["trayToggle"], beforeToggle = app.buttons["trayToggle"].frame
         let toggleStart = toggle.coordinate(withNormalizedOffset:CGVector(dx:0.5,dy:0.5))
         toggleStart.press(forDuration:0.05,thenDragTo:toggleStart.withOffset(CGVector(dx:-48,dy:-20)),withVelocity:.slow,thenHoldForDuration:0.1)
-        XCTAssertEqual(toggle.frame.minX-beforeToggle.minX,-48,accuracy:4)
+        XCTAssertEqual(toggle.frame.maxX,beforeToggle.maxX,accuracy:4)
         XCTAssertEqual(toggle.frame.minY-beforeToggle.minY,-20,accuracy:4)
         toggle.tap()
         let handle = app.descendants(matching:.any).matching(identifier:"trayDragHandle").firstMatch
         XCTAssertTrue(handle.waitForExistence(timeout:5))
         let distance = min(120,(app.frame.width-300)/2)
-        for delta in [CGVector(dx:-distance,dy:45),CGVector(dx:distance/2,dy:-30),CGVector(dx:-distance/3,dy:30)] {
+        for delta in [CGVector(dx:-distance,dy:-45),CGVector(dx:distance/2,dy:30),CGVector(dx:-distance/3,dy:-30)] {
             let before = handle.frame
             print("TRAY BEFORE", before, "APP", app.frame)
             let start = handle.coordinate(withNormalizedOffset:CGVector(dx:0.5,dy:0.5))
