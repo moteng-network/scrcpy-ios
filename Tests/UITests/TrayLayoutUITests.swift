@@ -111,7 +111,8 @@ final class TrayLayoutUITests: XCTestCase {
         let before = handle.frame
         let center = CGVector(dx: 0.5, dy: 0.5)
         let start = handle.coordinate(withNormalizedOffset: center)
-        start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -110)))
+        start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -110)),
+                    withVelocity: .slow, thenHoldForDuration: 0.1)
         XCTAssertEqual(handle.frame.minX, before.minX, accuracy: 4)
         XCTAssertLessThan(handle.frame.minY, before.minY - 80)
 
