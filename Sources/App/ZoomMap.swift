@@ -7,10 +7,12 @@ final class ZoomMap: UIView {
     var onScale: ((CGFloat) -> Void)?
     var onPreviewVisible: ((Bool) -> Void)?
 
-    private static let headerSymbol = UIImage.SymbolConfiguration(pointSize: 20, weight: .semibold)
+    private static let dragIcon = headerIcon("line.3.horizontal")
+    private static let pinnedIcon = headerIcon("pin")
+    private static let unpinnedIcon = headerIcon("pin.slash")
     private let accent = UIColor(red: 138/255, green: 184/255, blue: 247/255, alpha: 1)
     private let panel = UIView()
-    private let header = DragHeader(image: UIImage(systemName: "line.3.horizontal", withConfiguration: ZoomMap.headerSymbol))
+    private let header = DragHeader(image: ZoomMap.dragIcon)
     private let pin = UIButton(type: .system)
     private let handle = UIButton(type: .system)
     private let preview = UIView()
@@ -116,6 +118,18 @@ final class ZoomMap: UIView {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    private static func headerIcon(_ name: String) -> UIImage? {
+        let config = UIImage.SymbolConfiguration(pointSize: 24, weight: .semibold)
+        guard let symbol = UIImage(systemName: name, withConfiguration: config) else { return nil }
+        let extent: CGFloat = 20
+        let scale = extent / max(symbol.size.width, symbol.size.height)
+        let width = symbol.size.width * scale, height = symbol.size.height * scale
+        let frame = CGRect(x: (extent - width) / 2, y: (extent - height) / 2, width: width, height: height)
+        return UIGraphicsImageRenderer(size: CGSize(width: extent, height: extent)).image { _ in
+            symbol.draw(in: frame)
+        }.withRenderingMode(.alwaysTemplate)
+    }
 
     func update(content: CGRect, source: CGSize, enabled: Bool) {
         let overflow = content.width > bounds.width + 1 || content.height > bounds.height + 1
@@ -235,8 +249,7 @@ final class ZoomMap: UIView {
     @objc private func expand() { collapsed = false; refreshVisibility() }
 
     private func refreshPin() {
-        let symbol = pinned ? "pin.fill" : "pin.slash"
-        pin.setImage(UIImage(systemName: symbol, withConfiguration: Self.headerSymbol), for: .normal)
+        pin.setImage(pinned ? Self.pinnedIcon : Self.unpinnedIcon, for: .normal)
         pin.accessibilityLabel = pinned ? L("取消钉住地图", "Unpin overview") : L("钉住地图", "Pin overview")
     }
 
