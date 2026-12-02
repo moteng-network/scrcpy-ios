@@ -186,26 +186,43 @@ private struct TrayOutsideTap: UIViewRepresentable {
     var excluded: [CGRect]
     var outside: () -> Void
     final class Marker: UIView {
-        weak var coordinator: Coordinator?
+        weak var coordinator: OutsideTapObserver?
         override func didMoveToWindow(){super.didMoveToWindow();coordinator?.attach(window)}
     }
-    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
-        var enabled=false,excluded=[CGRect](),outside:(()->Void)?
-        weak var window: UIWindow?
-        lazy var tap=UITapGestureRecognizer(target:self,action:#selector(tapped))
-        func attach(_ next:UIWindow?){
-            guard window !== next else { return };window?.removeGestureRecognizer(tap);window=next
-            tap.cancelsTouchesInView=false;tap.delaysTouchesBegan=false;tap.delaysTouchesEnded=false;tap.delegate=self;next?.addGestureRecognizer(tap)
-        }
-        @objc private func tapped(){if enabled { outside?() }}
-        func gestureRecognizer(_ gestureRecognizer:UIGestureRecognizer,shouldReceive touch:UITouch)->Bool {
-            guard enabled,let window else { return false };let point=touch.location(in:window)
-            return !excluded.contains(where:{$0.contains(point)})
-        }
-        func gestureRecognizer(_ gestureRecognizer:UIGestureRecognizer,shouldRecognizeSimultaneouslyWith other:UIGestureRecognizer)->Bool{true}
-    }
-    func makeCoordinator()->Coordinator{Coordinator()}
+    func makeCoordinator()->OutsideTapObserver{OutsideTapObserver()}
     func makeUIView(context:Context)->Marker{let view=Marker();view.isUserInteractionEnabled=false;view.coordinator=context.coordinator;return view}
     func updateUIView(_ view:Marker,context:Context){context.coordinator.enabled=enabled;context.coordinator.excluded=excluded;context.coordinator.outside=outside;context.coordinator.attach(view.window)}
-    static func dismantleUIView(_ view:Marker,coordinator:Coordinator){coordinator.attach(nil)}
+    static func dismantleUIView(_ view:Marker,coordinator:OutsideTapObserver){coordinator.attach(nil)}
+}
+
+final class OutsideTapObserver: NSObject, UIGestureRecognizerDelegate {
+    var enabled = false
+    var excluded: [CGRect] = []
+    var outside: (() -> Void)?
+    private weak var window: UIWindow?
+    private lazy var tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
+
+    func attach(_ next: UIWindow?) {
+        guard window !== next else { return }
+        window?.removeGestureRecognizer(tap)
+        window = next
+        tap.cancelsTouchesInView = false
+        tap.delaysTouchesBegan = false
+        tap.delaysTouchesEnded = false
+        tap.delegate = self
+        next?.addGestureRecognizer(tap)
+    }
+
+    @objc private func tapped() {
+        if enabled { outside?() }
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        guard enabled, let window else { return false }
+        let point = touch.location(in: window)
+        return !excluded.contains { $0.contains(point) }
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
 }

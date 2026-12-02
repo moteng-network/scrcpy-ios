@@ -138,6 +138,49 @@ final class TrayLayoutUITests: XCTestCase {
         snapshot("zoom-map-handle-left")
     }
 
+    func testOverviewPinAndWindowSizeAreRestored() {
+        func zoomIn(_ app: XCUIApplication) -> XCUIElement {
+            app.buttons["trayToggle"].tap()
+            app.buttons["trayZoomIn"].tap()
+            return app.descendants(matching: .any).matching(identifier: "zoomMapViewport").firstMatch
+        }
+
+        let app = launch(mirror: true)
+        let map = zoomIn(app), pin = app.buttons["zoomMapPin"]
+        XCTAssertTrue(map.waitForExistence(timeout: 5))
+        XCTAssertEqual(pin.label, "Unpin overview")
+        XCTAssertFalse(app.staticTexts["Map"].exists)
+        let outside = app.coordinate(withNormalizedOffset: CGVector(dx: 0.36, dy: 0.24))
+        outside.tap()
+        XCTAssertTrue(map.isHittable)
+
+        let before = map.frame.size
+        let grip = app.descendants(matching: .any).matching(identifier: "zoomMapResize").firstMatch
+        let grab = grip.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        grab.press(forDuration: 0.05, thenDragTo: grab.withOffset(CGVector(dx: 82, dy: 0)),
+                   withVelocity: .slow, thenHoldForDuration: 0.1)
+        let resized = map.frame.size
+        XCTAssertGreaterThan(resized.width, before.width + 8)
+        XCTAssertGreaterThan(resized.height, before.height + 8)
+        XCTAssertEqual(resized.width / resized.height, before.width / before.height, accuracy: 0.025)
+        snapshot("overview-resized")
+
+        pin.tap()
+        XCTAssertEqual(pin.label, "Pin overview")
+        outside.tap()
+        let handle = app.buttons["zoomMapExpand"]
+        XCTAssertTrue(handle.waitForExistence(timeout: 5))
+        handle.tap()
+        XCTAssertEqual(map.frame.size, resized)
+        app.terminate()
+
+        let restored = launch(mirror: true, reset: false)
+        let restoredMap = zoomIn(restored)
+        XCTAssertTrue(restoredMap.waitForExistence(timeout: 5))
+        XCTAssertEqual(restoredMap.frame.size, resized)
+        XCTAssertEqual(restored.buttons["zoomMapPin"].label, "Pin overview")
+    }
+
     func testApplicationSettingsUseAvailableHeight() {
         let app = launch()
         XCTAssertTrue(app.buttons["appSettings"].waitForExistence(timeout:15))
