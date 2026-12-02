@@ -6,6 +6,10 @@
 
 源码版本为 **1.1.0 (6)**，包括快捷托盘、状态持久化、缩放 / 平移、画中画、自适应完整设置页及远端唤醒 / 电源键。中英文更新说明见 [版本资料](../appstore/releases/1.1.0.json)。商店和 TestFlight 的实际处理 / 审核状态以 App Store Connect 为准；上传成功不等于已在售。
 
+## 1.2.0 更新
+
+源码版本为 **1.2.0 (12)**，新增放大地图、贴边把手和按连接保存的代理。中英文更新说明见 [版本资料](../appstore/releases/1.2.0.json)。审核和上线状态以 App Store Connect 为准。
+
 ## 当前完成项
 
 - Bundle ID 为 `cn.oh-my-term.scrcpy`；App ID、App Store profile 和签名证书必须归属项目指定的 Apple 开发者团队。描述文件与账号信息仅保存在私有配置。

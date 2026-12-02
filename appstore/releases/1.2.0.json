@@ -1,0 +1,12 @@
+{
+  "version": "1.2.0",
+  "build": "12",
+  "whatsNew": {
+    "en-US": "• A new overview helps you navigate zoomed video. Drag the window, resize it from the corner, and pin it to keep it open.\n• Drag the overview and quick-action handles along either edge of the video.\n• Choose a local IP address and save HTTP/HTTPS CONNECT or SOCKS5 proxy settings with each connection.\n• Two-finger gestures on the main video pass through to Android.",
+    "zh-Hans": "• 新增放大地图，可以用全景小窗定位与缩放投屏。支持拖动小窗、拖动右下角调整大小和钉住。\n• 地图和快捷托盘的把手可沿投屏左右边缘拖动，横屏时避开侧栏。\n• 支持选择本机 IP，并为每个连接保存 HTTP/HTTPS CONNECT 或 SOCKS5 代理。\n• 主投屏上的双指手势可直接传给 Android。"
+  },
+  "betaDescription": {
+    "en-US": "• A new overview helps you navigate zoomed video. Drag the window, resize it from the corner, and pin it to keep it open.\n• Drag the overview and quick-action handles along either edge of the video.\n• Choose a local IP address and save HTTP/HTTPS CONNECT or SOCKS5 proxy settings with each connection.\n• Two-finger gestures on the main video pass through to Android.",
+    "zh-Hans": "• 新增放大地图，可以用全景小窗定位与缩放投屏。支持拖动小窗、拖动右下角调整大小和钉住。\n• 地图和快捷托盘的把手可沿投屏左右边缘拖动，横屏时避开侧栏。\n• 支持选择本机 IP，并为每个连接保存 HTTP/HTTPS CONNECT 或 SOCKS5 代理。\n• 主投屏上的双指手势可直接传给 Android。"
+  }
+}
