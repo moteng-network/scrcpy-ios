@@ -153,11 +153,12 @@ final class ZoomMap: UIView {
     private var handleTravel: CGFloat { max(0, bounds.height - 44) }
 
     private func arrangeHandle() {
-        let x = handleOnRight ? max(0, bounds.width - 32) : 0
+        let width = FloatingTray.handleWidth
+        let x = handleOnRight ? max(0, bounds.width - width) : 0
         handle.layer.maskedCorners = handleOnRight
             ? [.layerMinXMinYCorner, .layerMinXMaxYCorner]
             : [.layerMaxXMinYCorner, .layerMaxXMaxYCorner]
-        handle.frame = CGRect(x: x, y: CGFloat(handleHeight) * handleTravel, width: 32, height: 44)
+        handle.frame = CGRect(x: x, y: CGFloat(handleHeight) * handleTravel, width: width, height: 44)
     }
 
     @objc private func moveHandle(_ gesture: UIPanGestureRecognizer) {

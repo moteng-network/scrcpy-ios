@@ -9,10 +9,11 @@ private struct TrayActionsHeight: PreferenceKey {
 struct FloatingTray: View {
     @ObservedObject var model: AppModel
     let showText: () -> Void
+    let showDisconnect: () -> Void
+    static let handleWidth: CGFloat = 24
     @AppStorage("controls.tray.open") private var open = false
     @AppStorage("controls.tray.pinned") private var pinned = false
     @AppStorage("controls.tray.more") private var more = false
-    @State private var confirmDisconnect = false
     @AppStorage("controls.tray.left") private var leftEdge = false
     @AppStorage("controls.tray.handleY") private var handleY = -1.0
     @State private var handleDragY: CGFloat?
@@ -117,7 +118,7 @@ struct FloatingTray: View {
             }
             HStack(spacing:4) {
                 button(more ? L("收起更多","Less") : L("更多操作","More"),icon:more ? "chevron.up" : "ellipsis",id:"trayMore") { more.toggle() }
-                button(L("断开连接","Disconnect"),icon:"xmark.circle",id:"trayDisconnect",danger:true) { confirmDisconnect = true }
+                button(L("断开连接","Disconnect"),icon:"xmark.circle",id:"trayDisconnect",danger:true) { showDisconnect() }
             }
         }.background(GeometryReader { proxy in Color.clear.preference(key:TrayActionsHeight.self,value:proxy.size.height) })
     }
@@ -147,7 +148,7 @@ struct FloatingTray: View {
             let start=restingAnchor(in:size)
             let point=clamp(CGPoint(x:start.x+translation.width,y:start.y+translation.height),in:size)
             let panelRect=CGRect(x:origin.x+point.x-traySize(in:size).width,y:origin.y+point.y,width:traySize(in:size).width,height:traySize(in:size).height)
-            let handleRect=CGRect(x:origin.x+(leftEdge ? 0 : max(0,size.width-24)),y:origin.y+barY(in:size),width:24,height:56)
+            let handleRect=CGRect(x:origin.x+(leftEdge ? 0 : max(0,size.width-Self.handleWidth)),y:origin.y+barY(in:size),width:Self.handleWidth,height:56)
             ZStack(alignment:.topLeading) {
                 if open || pinned {
                     panel(in:size)
@@ -158,11 +159,11 @@ struct FloatingTray: View {
                         if !open { saveAnchor(edgeAnchor(in:size),in:size) };open.toggle()
                     } label: {
                         Image(systemName:open ? (leftEdge ? "chevron.left" : "chevron.right") : (leftEdge ? "chevron.right" : "chevron.left"))
-                            .font(.system(size:13,weight:.bold)).frame(width:24,height:56)
+                            .font(.system(size:13,weight:.bold)).frame(width:Self.handleWidth,height:56)
                             .foregroundStyle(Theme.background).background(Theme.accent).clipShape(RoundedRectangle(cornerRadius:8))
                     }.buttonStyle(.plain).accessibilityLabel(L("快捷操作","Quick actions")).accessibilityIdentifier("trayToggle")
                         .highPriorityGesture(barDrag(in:size))
-                        .offset(x:leftEdge ? 0 : max(0,size.width-24),y:barY(in:size))
+                        .offset(x:leftEdge ? 0 : max(0,size.width-Self.handleWidth),y:barY(in:size))
                 }
             }.frame(width:size.width,height:size.height,alignment:.topLeading)
             .onPreferenceChange(TrayActionsHeight.self) { if $0 > 0 { actionsHeight=$0 } }
@@ -176,7 +177,6 @@ struct FloatingTray: View {
             }
             .transaction { $0.disablesAnimations=true }
         }.coordinateSpace(name:dragSpace)
-        .overlay { if confirmDisconnect { ConfirmCard(title:L("断开连接？","Disconnect?"),message:L("确认结束当前远控会话。","End this remote-control session?"),actionTitle:L("确认断开","Disconnect"),cancel:{confirmDisconnect=false},action:{confirmDisconnect=false;model.disconnect()}) } }
     }
 }
 

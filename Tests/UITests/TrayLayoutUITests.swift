@@ -218,6 +218,42 @@ final class TrayLayoutUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["Screen-off requested · control continues"].exists)
         snapshot("tray-more-actions")
     }
+    func testLandscapeHandlesDockInsideVideoViewport() {
+        let app = launch(mirror: true)
+        let surface = app.descendants(matching: .any).matching(identifier: "remoteSurface").firstMatch
+        let tray = app.buttons["trayToggle"], map = app.buttons["zoomMapExpand"]
+        let settings = app.buttons["runtimeSettings"]
+        for orientation in [UIDeviceOrientation.landscapeLeft, .landscapeRight] {
+            XCUIDevice.shared.orientation = orientation
+            XCTAssertTrue(surface.waitForExistence(timeout: 10))
+            XCTAssertGreaterThan(surface.frame.width, surface.frame.height)
+            if !map.exists {
+                tray.tap()
+                app.buttons["trayZoomIn"].tap()
+                app.buttons["zoomMapCollapse"].tap()
+            }
+            XCTAssertTrue(tray.exists && map.exists)
+            XCTAssertEqual(tray.frame.maxX, surface.frame.maxX, accuracy: 2)
+            XCTAssertEqual(map.frame.minX, surface.frame.minX, accuracy: 2)
+            XCTAssertEqual(map.frame.width, tray.frame.width, accuracy: 1)
+            XCTAssertLessThanOrEqual(tray.frame.maxX, settings.frame.minX)
+            XCTAssertTrue(settings.isHittable)
+        }
+
+        let priorRight = surface.frame.maxX
+        app.buttons["keyboard"].tap()
+        let resized = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            surface.frame.maxX < priorRight - 100
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [resized], timeout: 5), .completed)
+        XCTAssertEqual(tray.frame.maxX, surface.frame.maxX, accuracy: 2)
+        XCTAssertEqual(map.frame.minX, surface.frame.minX, accuracy: 2)
+        snapshot("landscape-handles-with-keyboard")
+        app.buttons["keyboard"].tap()
+        settings.tap()
+        XCTAssertTrue(app.buttons["runtimeDone"].waitForExistence(timeout: 5))
+    }
+
     func testLandscapeSettingsRemainReachable() {
         let app = launch(mirror:true)
         XCUIDevice.shared.orientation = .landscapeLeft

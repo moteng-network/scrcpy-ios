@@ -3,6 +3,7 @@ import SwiftUI
 struct MirrorView: View {
     @ObservedObject var model: AppModel
     let showSettings: () -> Void, showText: () -> Void
+    @State private var confirmDisconnect = false
     private func icon(_ symbol: String, name: String, id: String, action: @escaping () -> Void) -> some View {
         Button(action:action) { Image(systemName:symbol).font(.system(size:19,weight:.medium)).frame(width:42,height:42).foregroundStyle(id == "keyboard" && model.keyboardVisible ? Theme.accent : .white).background(Theme.card).clipShape(RoundedRectangle(cornerRadius:10)) }.accessibilityLabel(name).accessibilityIdentifier(id)
     }
@@ -19,6 +20,8 @@ struct MirrorView: View {
     private var canvas: some View {
         RemoteCanvas(model:model).clipped().overlay {
             if !model.ready { VStack(spacing:10) { ProgressView().tint(Theme.accent); Text(L("正在连接，请在远端允许调试","Connecting · allow debugging on Android")).font(.system(size:11)).foregroundStyle(Theme.muted).multilineTextAlignment(.center) }.padding() }
+        }.overlay {
+            FloatingTray(model: model, showText: showText, showDisconnect: { confirmDisconnect = true })
         }
     }
     var body: some View {
@@ -45,10 +48,15 @@ struct MirrorView: View {
             .padding(.top,landscape ? 0 : max(0,24-geometry.safeAreaInsets.top))
             .onAppear { model.orientation(landscape) }
             .onChange(of:landscape) { model.orientation($0) }
-            .overlay(alignment:.topLeading) {
-                FloatingTray(model:model,showText:showText)
-                    .padding(.top,6).padding(.bottom,landscape ? 6 : 56)
-            }
         }.background(Color.black)
+            .overlay {
+                if confirmDisconnect {
+                    ConfirmCard(title: L("断开连接？", "Disconnect?"),
+                                message: L("确认结束当前远控会话。", "End this remote-control session?"),
+                                actionTitle: L("确认断开", "Disconnect"),
+                                cancel: { confirmDisconnect = false },
+                                action: { confirmDisconnect = false; model.disconnect() })
+                }
+            }
     }
 }
