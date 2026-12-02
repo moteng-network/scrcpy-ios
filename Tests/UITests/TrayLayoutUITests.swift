@@ -146,29 +146,36 @@ final class TrayLayoutUITests: XCTestCase {
         }
 
         let app = launch(mirror: true)
-        let map = zoomIn(app), pin = app.buttons["zoomMapPin"]
+        let map = zoomIn(app), pin = app.buttons["zoomMapPin"], handle = app.buttons["zoomMapExpand"]
         XCTAssertTrue(map.waitForExistence(timeout: 5))
         XCTAssertEqual(pin.label, "Unpin overview")
         XCTAssertFalse(app.staticTexts["Map"].exists)
         let outside = app.coordinate(withNormalizedOffset: CGVector(dx: 0.36, dy: 0.24))
         outside.tap()
-        XCTAssertTrue(map.isHittable)
+        XCTAssertTrue(map.exists)
+        XCTAssertFalse(handle.exists)
 
         let before = map.frame.size
         let grip = app.descendants(matching: .any).matching(identifier: "zoomMapResize").firstMatch
         let grab = grip.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         grab.press(forDuration: 0.05, thenDragTo: grab.withOffset(CGVector(dx: 82, dy: 0)),
                    withVelocity: .slow, thenHoldForDuration: 0.1)
-        let resized = map.frame.size
-        XCTAssertGreaterThan(resized.width, before.width + 8)
-        XCTAssertGreaterThan(resized.height, before.height + 8)
-        XCTAssertEqual(resized.width / resized.height, before.width / before.height, accuracy: 0.025)
+        let enlarged = map.frame.size
+        XCTAssertGreaterThan(enlarged.width, before.width + 8)
+        XCTAssertGreaterThan(enlarged.height, before.height + 8)
+        XCTAssertEqual(enlarged.width / enlarged.height, before.width / before.height, accuracy: 0.025)
         snapshot("overview-resized")
+
+        let enlargedGrip = grip.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        enlargedGrip.press(forDuration: 0.05, thenDragTo: enlargedGrip.withOffset(CGVector(dx: -34, dy: -16)),
+                           withVelocity: .slow, thenHoldForDuration: 0.1)
+        let resized = map.frame.size
+        XCTAssertLessThan(resized.width, enlarged.width - 5)
+        XCTAssertLessThan(resized.height, enlarged.height - 5)
 
         pin.tap()
         XCTAssertEqual(pin.label, "Pin overview")
         outside.tap()
-        let handle = app.buttons["zoomMapExpand"]
         XCTAssertTrue(handle.waitForExistence(timeout: 5))
         handle.tap()
         XCTAssertEqual(map.frame.size, resized)
