@@ -58,6 +58,12 @@ public final class ScrcpySession {
         _ = try controlShell("input tap \(x) \(y)", limit: 2048)
     }
 
+    public func vibrateForAI(milliseconds: Int) throws {
+        guard (50...500).contains(milliseconds) else { throw AIControlFailure.unreadable }
+        do { _ = try controlShell("cmd vibrator_manager synced oneshot \(milliseconds)", limit: 2048) }
+        catch { throw AIControlFailure.toolFailed }
+    }
+
     private func controlShell(_ command: String, limit: Int) throws -> Data {
         let adb = try lock.withValue {
             guard !closing, connected, !profile.viewOnly, let connection else { throw AIControlFailure.disconnected }

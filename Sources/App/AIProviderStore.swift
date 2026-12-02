@@ -54,6 +54,12 @@ import ScrcpyCore
         try persist(next)
     }
 
+    func updateControl(_ update: (inout AIControlSettings) -> Void) throws {
+        var next = configuration
+        update(&next.control)
+        try persist(next)
+    }
+
     private func persist(_ next: AIProviders) throws {
         guard !unableToLoad else { throw AIProviderError.credentials }
         let data = try JSONEncoder().encode(next)
@@ -78,7 +84,7 @@ private final class AIRequestDelegate: NSObject, URLSessionTaskDelegate {
 }
 
 enum AIModelClient {
-    private static let session: URLSession = {
+    static let session: URLSession = {
         let config = URLSessionConfiguration.ephemeral
         config.httpCookieStorage = nil
         config.urlCache = nil

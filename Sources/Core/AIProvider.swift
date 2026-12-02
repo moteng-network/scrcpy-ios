@@ -70,8 +70,17 @@ public struct AIModelChoice: Codable, Hashable {
 public struct AIProviders: Codable {
     public var providers: [AIProvider] = []
     public var selection: AIModelChoice?
+    public var control = AIControlSettings()
 
     public init() {}
+
+    private enum CodingKeys: String, CodingKey { case providers, selection, control }
+    public init(from decoder: Decoder) throws {
+        let stored = try decoder.container(keyedBy: CodingKeys.self)
+        providers = try stored.decode([AIProvider].self, forKey: .providers)
+        selection = try stored.decodeIfPresent(AIModelChoice.self, forKey: .selection)
+        control = try stored.decodeIfPresent(AIControlSettings.self, forKey: .control) ?? AIControlSettings()
+    }
 
     public var choices: [AIModelChoice] {
         providers.flatMap { provider in

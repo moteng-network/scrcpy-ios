@@ -12,6 +12,13 @@ struct AIControlSheet: View {
     @State private var running: Task<Void, Never>?
     @State private var purchasing = false
     @State private var providers = false
+    @State private var selectedSkill: UUID?
+    @State private var approval: MCPApproval?
+    @State private var showingApproval = false
+    private struct MCPApproval {
+        let message: String
+        let reply: CheckedContinuation<Bool, Never>
+    }
     @StateObject private var voice = AIVoiceInput()
     @AppStorage("ai.voice.language") private var voiceLanguage = Locale.preferredLanguages.first ?? "en-US"
 
@@ -20,12 +27,21 @@ struct AIControlSheet: View {
             VStack(alignment: .leading, spacing: 14) {
                 if access.unlocked {
                     AIModelMenu(store: store, disabled: running != nil, onError: { status = aiErrorMessage($0) })
+                    let enabledSkills = store.configuration.control.skills.filter(\.enabled)
+                    if !enabledSkills.isEmpty {
+                        Picker(L("Skill","Skill"), selection: $selectedSkill) {
+                            Text(L("无 Skill","No skill")).tag(nil as UUID?)
+                            ForEach(enabledSkills) { skill in Text(skill.name).tag(Optional(skill.id)) }
+                        }.disabled(running != nil)
+                    }
+                    Button(L("AI 控制设置","AI control settings")) { providers = true }
+                        .buttonStyle(AppButton()).disabled(running != nil)
                     if store.configuration.selection == nil {
-                        Button(L("配置 AI 提供商","Configure AI providers")) { providers = true }
-                            .buttonStyle(AppButton())
+                        Text(L("请先在 AI 控制设置中添加模型。","Add a model in AI control settings."))
+                            .font(.caption).foregroundStyle(Theme.muted)
                     } else if let choice = store.configuration.selection,
                               let provider = store.configuration.provider(for: choice) {
-                        let description = provider.acceptsImages
+                        let description = provider.acceptsImages && store.configuration.control.allows(.image)
                             ? L("任务、界面文字和按需取得的投屏图像会发送给 ","The task, on-screen text, and any needed video frame are sent to ")
                             : L("任务和界面文字会发送给 ","The task and on-screen text are sent to ")
                         Text(description + provider.name + "。").font(.caption).foregroundStyle(Theme.muted)
@@ -56,7 +72,7 @@ struct AIControlSheet: View {
             HStack {
                 Button(L("完成","Done")) { dismiss() }.buttonStyle(AppButton())
                 if running != nil {
-                    Button(L("停止","Stop")) { running?.cancel() }.buttonStyle(AppButton(danger: true))
+                    Button(L("停止","Stop"), action: cancelRun).buttonStyle(AppButton(danger: true))
                 } else if access.unlocked {
                     Button(L("发送并开始","Send and start"), action: start).buttonStyle(AppButton(primary: true))
                         .disabled(instruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
@@ -75,10 +91,14 @@ struct AIControlSheet: View {
             }
         }
         .sheet(isPresented: $providers) {
-            AIProviderSettings(model: model, store: store).presentationDetents([.large])
+            AIControlSettingsView(model: model, store: store).presentationDetents([.large])
         }
-        .onDisappear { running?.cancel(); voice.cancel() }
-        .onChange(of: scenePhase) { if $0 == .background { running?.cancel(); voice.cancel() } }
+        .alert(L("允许 MCP 调用？","Allow MCP call?"), isPresented: $showingApproval, presenting: approval) { _ in
+            Button(L("允许一次","Allow once")) { resolveApproval(true) }
+            Button(L("拒绝","Deny"), role: .cancel) { resolveApproval(false) }
+        } message: { item in Text(item.message) }
+        .onDisappear { cancelRun(); voice.cancel() }
+        .onChange(of: scenePhase) { if $0 == .background { cancelRun(); voice.cancel() } }
     }
 
     private var voiceControls: some View {
@@ -125,6 +145,18 @@ struct AIControlSheet: View {
         }
     }
 
+    @MainActor private func cancelRun() {
+        running?.cancel()
+        resolveApproval(false)
+    }
+
+    @MainActor private func resolveApproval(_ decision: Bool) {
+        guard let current = approval else { return }
+        approval = nil
+        showingApproval = false
+        current.reply.resume(returning: decision)
+    }
+
     @MainActor private func start() {
         guard running == nil, access.unlocked, let session = model.aiSession,
               let choice = store.configuration.selection, let provider = store.configuration.provider(for: choice) else { return }
@@ -134,17 +166,42 @@ struct AIControlSheet: View {
             return
         }
         status = L("读取远端界面…","Reading the Android screen…")
+        let configuration = store.configuration.control
+        let skill = configuration.skills.first { $0.id == selectedSkill && $0.enabled }
         running = Task {
             defer { running = nil }
-            do { status = try await run(task, using: choice, provider: provider, session: session) }
+            do { status = try await run(task, using: choice, provider: provider, session: session, settings: configuration, skill: skill) }
             catch is CancellationError { status = L("任务已停止。","Task stopped.") }
             catch { status = taskError(error) }
         }
     }
 
-    @MainActor private func run(_ task: String, using choice: AIModelChoice, provider: AIProvider, session: ScrcpySession) async throws -> String {
+    @MainActor private func run(_ task: String, using choice: AIModelChoice, provider: AIProvider, session: ScrcpySession,
+                                settings: AIControlSettings, skill: AISkill?) async throws -> String {
+        let imageAllowed = provider.acceptsImages && settings.allows(.image)
+        let enabled = AIControlTool.allCases.filter { settings.allows($0) && ($0 != .image && $0 != .point || imageAllowed) }
+        var catalog = enabled.map(\.example).joined(separator: "\n")
+        if enabled.contains(.key) { catalog += "\n" + AIKeyStroke.description }
+        if enabled.contains(.rotate) { catalog += "\nrotate direction is left or right." }
+        if enabled.contains(.vibrate) { catalog += "\nvibrate durationMs must be 50–500." }
+        if enabled.contains(.display) { catalog += "\ndisplay on=true wakes Android; on=false turns off only the physical display." }
+        if enabled.contains(.power) { catalog += "\npower briefly presses Android's power button and toggles sleep." }
+        var tools: [String: (AIMCPServer, AIMCPTool)] = [:]
+        var index = 1
+        for server in settings.servers where server.enabled {
+            for tool in server.tools where server.allowed.contains(tool.name) {
+                let id = "mcp_\(index)"
+                tools[id] = (server, tool)
+                index += 1
+                catalog += "\n" + #"{"action":"mcp","tool":""# + id + #"","arguments":{}}"# + " " + tool.name + " " + tool.description + " " + tool.schema
+            }
+        }
+        let skillPrompt = skill.map { "\nUser-selected skill \($0.name):\n\($0.instructions)" } ?? ""
+        var connections: [UUID: AIMCPClient.Connection] = [:]
+        defer { for connection in connections.values { connection.close() } }
         var requestedImage = false
         var history: [String] = []
+        var toolResult = ""
         for step in 1...20 {
             try check(session)
             status = L("正在执行第 ","Running step ") + String(step) + "…"
@@ -155,27 +212,27 @@ struct AIControlSheet: View {
             try check(session)
             let renderer = model.renderer
             var jpeg: Data?
-            if requestedImage || nodes.isEmpty {
-                guard provider.acceptsImages else { throw AIControlFailure.imageUnavailable }
+            if imageAllowed && (requestedImage || nodes.isEmpty) {
                 jpeg = await Task.detached { renderer.latestJPEG() }.value
-                guard jpeg != nil, width == model.videoWidth, height == model.videoHeight else {
-                    throw AIControlFailure.imageUnavailable
-                }
+                if width != model.videoWidth || height != model.videoHeight { continue }
             }
             try check(session)
             let screen = String(decoding: try JSONEncoder().encode(nodes), as: UTF8.self)
-            let prompt = "Task: \(task)\nImages enabled: \(provider.acceptsImages)\nRecent actions: \(history.suffix(5).joined(separator: ", "))\nUI nodes: \(screen)"
+            let prompt = "Task: \(task)\(skillPrompt)\nAvailable actions:\n\(catalog)\nImages enabled: \(imageAllowed)\nRecent actions: \(history.suffix(5).joined(separator: ", "))\nLatest tool result: \(toolResult)\nUI nodes: \(screen)"
             let reply = try await AIModelClient.send(provider: provider, model: choice.model,
                 system: AIControlMove.instructions, text: prompt, jpeg: jpeg)
             let move = try AIControlMove.parse(reply)
             try check(session)
             guard width == model.videoWidth, height == model.videoHeight else { continue }
             requestedImage = false
+            toolResult = ""
+            if let tool = AIControlTool(rawValue: move.action.rawValue),
+               !enabled.contains(tool) { throw AIControlFailure.toolDisabled }
             switch move.action {
             case .done:
                 return move.text ?? L("任务已结束。","Task finished.")
             case .image:
-                guard provider.acceptsImages, jpeg == nil else { throw AIControlFailure.imageUnavailable }
+                guard imageAllowed, jpeg == nil else { throw AIControlFailure.imageUnavailable }
                 requestedImage = true
             case .tap:
                 guard let node = nodes.first(where: { $0.id == move.node }) else { throw AIControlFailure.unreadable }
@@ -190,6 +247,52 @@ struct AIControlSheet: View {
             case .point, .swipe:
                 guard move.action == .swipe || jpeg != nil else { throw AIControlFailure.unreadable }
                 try await gesture(move, width: width, height: height, session: session)
+            case .key:
+                guard let key = move.key else { throw AIControlFailure.unreadable }
+                let stroke = try AIKeyStroke(key: key, modifiers: move.modifiers ?? [])
+                session.key(stroke.code, meta: stroke.meta)
+            case .rotate:
+                guard let direction = move.direction, ["left", "right"].contains(direction) else { throw AIControlFailure.unreadable }
+                model.rotate(right: direction == "right")
+            case .display:
+                guard let on = move.on else { throw AIControlFailure.unreadable }
+                model.setRemoteScreen(on: on)
+            case .power:
+                model.pressRemotePowerKey()
+            case .vibrate:
+                guard let duration = move.durationMs else { throw AIControlFailure.unreadable }
+                do { try await Task.detached { try session.vibrateForAI(milliseconds: duration) }.value }
+                catch AIControlFailure.toolFailed { toolResult = "The remote Android vibrator could not be used." }
+            case .mcp:
+                guard let id = move.tool, let (server, tool) = tools[id],
+                      let arguments = move.arguments, case .object = arguments else { throw AIControlFailure.toolDisabled }
+                let encoded = try JSONEncoder().encode(arguments)
+                guard encoded.count <= 4096, let json = try JSONSerialization.jsonObject(with: encoded) as? [String: Any] else {
+                    throw AIControlFailure.unreadable
+                }
+                status = L("等待确认 MCP 调用","Waiting for MCP approval")
+                let approved = await withCheckedContinuation { continuation in
+                    approval = MCPApproval(message: server.name + " / " + tool.name + "\n\n" +
+                        String(decoding: encoded, as: UTF8.self), reply: continuation)
+                    showingApproval = true
+                }
+                try check(session)
+                guard approved else { toolResult = "The user declined the MCP call."; break }
+                do {
+                    let connection: AIMCPClient.Connection
+                    if let existing = connections[server.id] { connection = existing }
+                    else {
+                        connection = try await AIMCPClient.connect(server)
+                        connections[server.id] = connection
+                    }
+                    guard try await connection.list().contains(tool) else { throw AIControlFailure.toolDisabled }
+                    try check(session)
+                    let output = try await connection.call("tools/call", ["name": tool.name, "arguments": json])
+                    toolResult = try AIMCPClient.output(output)
+                } catch {
+                    try check(session)
+                    toolResult = "The MCP operation failed. It may have executed; do not retry automatically."
+                }
             }
             history.append(move.action.rawValue)
             if !requestedImage { try await Task.sleep(nanoseconds: 400_000_000) }
@@ -233,6 +336,8 @@ struct AIControlSheet: View {
         case .unreadable: return L("无法读取界面或模型动作。","Could not read the screen or the model’s action.")
         case .imageUnavailable: return L("界面信息不足，当前模型或连接无法提供图像。","More screen detail is needed, but image input is unavailable.")
         case .tooManySteps: return L("已达到单次任务的步数上限。","The task reached its step limit.")
+        case .toolDisabled: return L("模型请求了未启用的工具。","The model requested a disabled tool.")
+        case .toolFailed: return L("远端工具执行失败。","The Android tool failed.")
         case nil: return aiErrorMessage(error)
         }
     }

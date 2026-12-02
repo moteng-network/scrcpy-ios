@@ -24,7 +24,7 @@ struct ApplicationSettings: View {
                     deviceName
                     LanguageRow(model:model)
                     Button { aiSettings = true } label: {
-                        Label(L("AI 提供商","AI providers"), systemImage: "cpu")
+                        Label(L("AI 控制","AI control"), systemImage: "cpu")
                     }.buttonStyle(AppButton()).accessibilityIdentifier("aiProviders")
                 }
             } trailing: {
@@ -32,7 +32,7 @@ struct ApplicationSettings: View {
             }
         } footer: { Button(L("完成","Done")) { dismiss() }.buttonStyle(AppButton(primary:true)).accessibilityIdentifier("settingsDone") }
         .sheet(isPresented: $aiSettings) {
-            AIProviderSettings(model: model, store: model.aiProviders).presentationDetents([.large])
+            AIControlSettingsView(model: model, store: model.aiProviders).presentationDetents([.large])
         }
     }
     private var deviceName: some View {

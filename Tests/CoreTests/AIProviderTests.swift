@@ -54,6 +54,27 @@ final class AIProviderTests: XCTestCase {
         XCTAssertThrowsError(try selected.endpoint())
     }
 
+    func testControlSettingsMigrateFromBeforeToolsAndPersistOverrides() throws {
+        var options = try JSONDecoder().decode(AIProviders.self, from: Data(#"{"providers":[]}"#.utf8))
+        XCTAssertTrue(options.control.allows(.key))
+        XCTAssertFalse(options.control.allows(.power))
+        options.control.tools["power"] = true
+        options.control.tools["tap"] = false
+        let restored = try JSONDecoder().decode(AIProviders.self, from: JSONEncoder().encode(options))
+        XCTAssertTrue(restored.control.allows(.power))
+        XCTAssertFalse(restored.control.allows(.tap))
+    }
+
+    func testNamedKeysKeepSystemPowerSeparateAndProduceModifierEvents() throws {
+        let stroke = try AIKeyStroke(key: "Enter", modifiers: ["ctrl", "shift"])
+        XCTAssertEqual(stroke.code, 66)
+        XCTAssertEqual(stroke.meta, 0x3041)
+        let bytes = Array(Control.chord(stroke.code, meta: stroke.meta))
+        XCTAssertEqual(stride(from: 5, to: bytes.count, by: 14).map { bytes[$0] }, [113, 59, 66, 66, 59, 113])
+        XCTAssertEqual(try AIKeyStroke(key: "menu", modifiers: []).code, 82)
+        XCTAssertThrowsError(try AIKeyStroke(key: "power", modifiers: []))
+    }
+
     func testHierarchyOmitsPasswordTextAndOnlyParsesKnownActions() throws {
         let sample = """
         <hierarchy><node text="Open" class="android.widget.Button" bounds="[10,20][40,60]"/>
