@@ -35,6 +35,8 @@ private final class ProfileStore {
 }
 
 @MainActor final class AppModel: NSObject, ObservableObject, AVPictureInPictureControllerDelegate, AVPictureInPictureSampleBufferPlaybackDelegate {
+    let aiProviders = AIProviderStore()
+    let aiControlAccess = AIControlAccess()
     @Published var profile = Profile()
     @Published var host = ""
     @Published var port = "5555"
@@ -234,6 +236,7 @@ private final class ProfileStore {
     func orientation(_ landscape: Bool) { guard self.landscape != landscape else { return }; cancelInput?(); resetModifiers?(); self.landscape = landscape; session?.orientation(landscape: landscape) }
     func rotate(right: Bool) { cancelInput?(); session?.rotate(right: right) }
     func key(_ code: UInt32, meta: UInt32 = 0) { if !profile.viewOnly { session?.key(code, meta: meta) } }
+    var aiSession: ScrcpySession? { ready && !profile.viewOnly ? session : nil }
     func touch(_ action: UInt8, pointer: UInt64, x: Int, y: Int, pressure: Double) { session?.send(Control.touch(action: action, pointer: pointer, x: x, y: y, width: videoWidth, height: videoHeight, pressure: pressure)) }
     func expandNotifications() { guard !profile.viewOnly else { return }; cancelInput?(); session?.expandNotifications() }
     func expandSettings() { guard !profile.viewOnly else { return }; cancelInput?(); session?.expandSettings() }

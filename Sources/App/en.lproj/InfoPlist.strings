@@ -1,3 +1,3 @@
 "CFBundleDisplayName" = "Remote · scrcpy";
 "NSLocalNetworkUsageDescription" = "Discover, pair with and control an Android device over ADB on your local network.";
-"NSMicrophoneUsageDescription" = "Send microphone audio to the connected Android device only when you enable microphone forwarding.";
+"NSMicrophoneUsageDescription" = "Use the microphone to transcribe a spoken task on this device, or to send audio to Android when you turn on microphone forwarding.";

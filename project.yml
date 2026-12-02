@@ -55,7 +55,7 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}
         NSLocalNetworkUsageDescription: Discover, pair with and control an Android device over ADB on your local network.
-        NSMicrophoneUsageDescription: Send microphone audio to the connected Android device only when you enable microphone forwarding.
+        NSMicrophoneUsageDescription: Use the microphone to transcribe a spoken task on this device, or to send audio to Android when you turn on microphone forwarding.
         # Standard public algorithms; current launch excludes France. See docs/app-store.md.
         ITSAppUsesNonExemptEncryption: false
         UISupportedInterfaceOrientations:

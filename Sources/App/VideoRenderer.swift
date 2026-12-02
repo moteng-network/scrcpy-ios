@@ -1,12 +1,14 @@
 import Foundation
 import AVFoundation
 import VideoToolbox
+import CoreImage
 import ScrcpyCore
 
 final class VideoRenderer {
     let layer = AVSampleBufferDisplayLayer()
     let overview = AVSampleBufferDisplayLayer()
     private let overviewLock = NSLock()
+    private static let imageContext = CIContext()
     private var overviewVisible = false
     private var latest: CMSampleBuffer?
     var onFirstFrame: (() -> Void)?
@@ -18,6 +20,16 @@ final class VideoRenderer {
     private let hevc: Bool
     private var stopped = false, decoded = false
     init(codec: String) { hevc = codec == "h265"; layer.videoGravity = .resizeAspect; layer.backgroundColor = CGColor(gray: 0, alpha: 1); overview.videoGravity = .resizeAspect }
+    func latestJPEG() -> Data? {
+        overviewLock.lock()
+        let sample = latest
+        overviewLock.unlock()
+        guard let sample, let frame = CMSampleBufferGetImageBuffer(sample) else { return nil }
+        let image = CIImage(cvPixelBuffer: frame)
+        let factor = min(1, 1024 / max(image.extent.width, image.extent.height))
+        return Self.imageContext.jpegRepresentation(of: image.transformed(by: CGAffineTransform(scaleX: factor, y: factor)),
+            colorSpace: CGColorSpaceCreateDeviceRGB(), options: [:])
+    }
     func setOverviewVisible(_ visible: Bool) {
         overviewLock.lock()
         defer { overviewLock.unlock() }

@@ -46,6 +46,38 @@ public final class ScrcpySession {
         try profile.validate(); var safe = profile; safe.forwardMic = profile.forwardMic && !profile.viewOnly; self.profile = safe; self.identity = identity; self.serverURL = serverURL; self.microphoneURL = microphoneURL
     }
     private var active: Bool { lock.withValue { !closing } }
+
+    public func readControlHierarchy() throws -> Data {
+        let path = "/data/local/tmp/scrcpy-ios-ui-\(id)-\(UUID().uuidString).xml"
+        let command = "trap 'rm -f \(path)' EXIT; trap 'exit' HUP INT TERM; uiautomator dump \(path) >/dev/null 2>&1 && cat \(path)"
+        return try controlShell(command, limit: 1_048_576)
+    }
+
+    public func tapControlNode(x: Int, y: Int) throws {
+        guard (0...65535).contains(x), (0...65535).contains(y) else { throw AIControlFailure.unreadable }
+        _ = try controlShell("input tap \(x) \(y)", limit: 2048)
+    }
+
+    private func controlShell(_ command: String, limit: Int) throws -> Data {
+        let adb = try lock.withValue {
+            guard !closing, connected, !profile.viewOnly, let connection else { throw AIControlFailure.disconnected }
+            return connection
+        }
+        let marker = Data("\n__SCRCPY_AI_COMPLETE__\n".utf8)
+        let stream = try adb.open("shell:(\(command)) && printf '\\n__SCRCPY_AI_COMPLETE__\\n'", timeout: 5)
+        let timeout = DispatchWorkItem { stream.close() }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 10, execute: timeout)
+        defer { timeout.cancel(); stream.close() }
+        var output = Data()
+        while let chunk = try? stream.readChunk() {
+            guard output.count + chunk.count <= limit else { throw AIControlFailure.unreadable }
+            output.append(chunk)
+            if output.suffix(marker.count) == marker {
+                return output.dropLast(marker.count)
+            }
+        }
+        throw AIControlFailure.unreadable
+    }
     public func start() {
         Thread.detachNewThread { [self] in
             do { try run() } catch { fail(error) }

@@ -95,7 +95,7 @@
     </h2>
     <p>
      本地网络权限用于发现、配对和连接
-        Android；麦克风权限仅在你开启麦克风转发时请求；Android 的 USB
+        Android；麦克风权限在你使用麦克风转发或 AI 语音输入时请求；Android 的 USB
         授权仅用于你选择的 USB ADB
         设备。你可以在系统设置中撤销权限。连接到你不信任的 Android
         之前，请先确认其身份；它会收到你主动输入的内容和开启转发后的录音。无线调试配对后的连接使用 TLS；传统 TCP ADB 不提供同等的传输加密，应仅用于可信网络。你发送的文字可能保留在远端剪贴板或目标 App 中，保存方式取决于该 App。
@@ -113,6 +113,12 @@
       GitHub 隐私声明
      </a>
      。网站仅在浏览器本地保存你手动选择的页面语言，不会向我们发送此偏好。App Store 和 Google Play 的购买与下载分别由 Apple 和 Google 提供，我们不会获得你的付款卡信息。
+    </p>
+    <h2>
+     AI 控制与语音输入
+    </h2>
+    <p>
+     使用 AI 控制时，App 会把你提交的指令和远端界面控件信息发送到你配置的模型提供商。启用图像输入后，任务需要时还会发送本机解码的一帧投屏画面。提供商按其隐私政策处理这些数据。API 密钥加密保存在设备上，仅用于向你配置的服务认证。语音指令使用系统离线模型在设备上转写，原始录音不会发送给模型提供商；你可以编辑转写结果，再提交任务。
     </p>
     <h2>
      你的选择
@@ -178,8 +184,8 @@
     </h2>
     <p>
      Local-network permission enables Android discovery, pairing and
-          connections. Microphone permission is requested when you enable
-          microphone forwarding. Android USB permission is used for the USB ADB
+          connections. Microphone permission is requested when you use
+          microphone forwarding or AI voice input. Android USB permission is used for the USB ADB
           device you select. You can revoke permissions in system settings.
           Connect only to Android devices you trust: they receive your input and
           any microphone audio you choose to forward. Paired wireless debugging connections use TLS; classic TCP ADB does not provide equivalent transport encryption and should only be used on trusted networks. Text you send may remain in the remote clipboard or target app, whose own behavior determines its retention.
@@ -200,6 +206,12 @@
      . This website stores only your manually selected page language in
           your browser; this preference is not sent to us. Apple and Google handle App Store and Google Play purchases and downloads respectively. We do not receive
           your payment-card details.
+    </p>
+    <h2>
+     AI control and voice input
+    </h2>
+    <p>
+     When you start an AI task, the app sends your instruction and information about the remote interface to the model provider you configure. If you enable image input, the app may also send a locally decoded video frame when the task needs it. The provider handles these data under its own privacy policy. Your API key is stored encrypted on the device and used to authenticate to the service you configure. Voice instructions are transcribed on device using a system speech model. The original audio is not sent to the model provider, and you can edit the transcript before submitting a task.
     </p>
     <h2>
      Your choices

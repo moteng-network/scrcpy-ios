@@ -65,6 +65,10 @@ python3 scripts/sign-ios.py \
 
 隐私标签草稿为「不收集数据」：无账号、广告、分析 SDK 或开发者中转，画面、声音、输入及自愿开启的麦克风只在用户设备间实时传输。按实际功能完成并发布 App 隐私问卷与年龄分级。付费协议、税务、收款、欧盟商家身份等账号声明由账号所有者核对，不自动代签。
 
+## AI 控制内购
+
+App 使用 StoreKit 2 读取 `ai_control` 的本地化售价，校验购买并提供「恢复购买」。在 App Store Connect 为本应用创建同 ID 的非消耗型商品，定价以商店为准。首次提交该类型的内购时，和包含 AI 控制的新版一起提交。提审前用沙盒验证购买、恢复和撤销后的权限变化，并按新功能更新隐私政策与商店隐私声明。 [Apple 的内购提审说明](https://developer.apple.com/help/app-store-connect/manage-submissions-to-app-review/submit-an-in-app-purchase)
+
 ## 审核与发布
 
 使用实际 App 截图和演示。iPhone / iPad 截图尺寸以当前 Apple 规范为准，必须是不透明 PNG / JPEG；截图与录屏不携带个人主机、密钥或设备信息。审核联系人和演示访问资料放私有配置，不在公开仓库保存个人电话或登录信息。

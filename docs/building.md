@@ -2,7 +2,7 @@
 
 ## 环境与依赖
 
-需要 macOS、Xcode、Python 3、CMake 和 [XcodeGen](https://github.com/yonaskolb/XcodeGen)。最低部署目标 iOS / iPadOS 16，Swift 5.9 语言模式；首轮构建使用 Xcode 26.6。
+需要 macOS、Xcode 26 或更新版本、Python 3、CMake 和 [XcodeGen](https://github.com/yonaskolb/XcodeGen)。离线语音输入使用 iOS 26 SDK。App 的最低部署目标仍为 iOS / iPadOS 16，Swift 5.9 语言模式。
 
 ```sh
 brew install xcodegen cmake
