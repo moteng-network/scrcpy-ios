@@ -296,6 +296,10 @@ final class CanvasView: UIView, UIKeyInput {
     }
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         becomeFirstResponder()
+        let content = displayedRect
+        if touches.contains(where: { content.contains($0.location(in: self)) }) {
+            zoomMap.remoteTouchBegan()
+        }
         for touch in touches {
             let point = touch.location(in: self); var finger = Finger(id: nextID, start: point, point: point, edge: edge(point)); nextID &+= 1
             if !fingers.isEmpty {

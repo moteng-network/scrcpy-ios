@@ -7,17 +7,16 @@ final class ZoomMap: UIView {
     var onScale: ((CGFloat) -> Void)?
     var onPreviewVisible: ((Bool) -> Void)?
 
-    private let accent = UIColor(red: 0.94, green: 0.78, blue: 0.47, alpha: 1)
+    private static let headerSymbol = UIImage.SymbolConfiguration(pointSize: 20, weight: .semibold)
+    private let accent = UIColor(red: 138/255, green: 184/255, blue: 247/255, alpha: 1)
     private let panel = UIView()
-    private let header = DragHeader(image: UIImage(systemName: "line.3.horizontal"))
+    private let header = DragHeader(image: UIImage(systemName: "line.3.horizontal", withConfiguration: ZoomMap.headerSymbol))
     private let pin = UIButton(type: .system)
-    private let close = UIButton(type: .system)
     private let handle = UIButton(type: .system)
     private let preview = UIView()
     private let resizeGrip = UIView()
     private let resizeEdge = CAShapeLayer()
     private let outline = CAShapeLayer()
-    private let outsideTap = OutsideTapObserver()
     private let video: AVSampleBufferDisplayLayer
     private var target = CGRect.zero
     private var imageSize = CGSize.zero
@@ -42,7 +41,7 @@ final class ZoomMap: UIView {
         self.video = video
         super.init(frame: .zero)
         isHidden = true
-        panel.backgroundColor = UIColor(red: 0.14, green: 0.13, blue: 0.11, alpha: 0.96)
+        panel.backgroundColor = UIColor(red: 25/255, green: 38/255, blue: 56/255, alpha: 0.96)
         panel.layer.cornerRadius = 10
         panel.layer.borderWidth = 1
         panel.layer.borderColor = accent.cgColor
@@ -59,12 +58,10 @@ final class ZoomMap: UIView {
         }
         header.onMove = { [weak self] shift in self?.movePanel(by: shift) }
         panel.addSubview(header)
-        configure(pin, symbol: "pin.fill", id: "zoomMapPin")
+        pin.tintColor = accent
+        pin.accessibilityIdentifier = "zoomMapPin"
         pin.addTarget(self, action: #selector(togglePin), for: .touchUpInside)
         panel.addSubview(pin)
-        configure(close, symbol: "minus", id: "zoomMapCollapse")
-        close.addTarget(self, action: #selector(collapse), for: .touchUpInside)
-        panel.addSubview(close)
 
         preview.clipsToBounds = true
         preview.backgroundColor = .black
@@ -106,7 +103,9 @@ final class ZoomMap: UIView {
         resizeGrip.addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(resizePanel(_:))))
         panel.addSubview(resizeGrip)
 
-        configure(handle, symbol: "map", id: "zoomMapExpand")
+        handle.setImage(UIImage(systemName: "map", withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)), for: .normal)
+        handle.tintColor = accent
+        handle.accessibilityIdentifier = "zoomMapExpand"
         handle.backgroundColor = panel.backgroundColor
         handle.layer.cornerRadius = 10
         handle.layer.borderColor = accent.cgColor
@@ -114,22 +113,9 @@ final class ZoomMap: UIView {
         handle.addTarget(self, action: #selector(expand), for: .touchUpInside)
         handle.addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(moveHandle(_:))))
         addSubview(handle)
-        outsideTap.outside = { [weak self] in self?.collapse() }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-    override func didMoveToWindow() {
-        super.didMoveToWindow()
-        outsideTap.attach(window)
-        outsideTap.excluded = window.map { [panel.convert(panel.bounds, to: $0)] } ?? []
-    }
-
-    private func configure(_ button: UIButton, symbol: String, id: String) {
-        button.setImage(UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)), for: .normal)
-        button.tintColor = accent
-        button.accessibilityIdentifier = id
-    }
 
     func update(content: CGRect, source: CGSize, enabled: Bool) {
         let overflow = content.width > bounds.width + 1 || content.height > bounds.height + 1
@@ -148,7 +134,6 @@ final class ZoomMap: UIView {
         }
         header.accessibilityLabel = L("移动地图", "Move overview")
         refreshPin()
-        close.accessibilityLabel = L("收起地图", "Collapse overview")
         handle.accessibilityLabel = L("展开地图", "Show overview")
         resizeGrip.accessibilityLabel = L("调整地图大小", "Resize overview")
         preview.accessibilityLabel = L("地图视野", "Overview viewport")
@@ -165,7 +150,6 @@ final class ZoomMap: UIView {
         handle.isHidden = !collapsed
         handle.accessibilityElementsHidden = !collapsed
         let show = available && !collapsed
-        outsideTap.enabled = show && !pinned
         if show != showingVideo {
             showingVideo = show
             onPreviewVisible?(show)
@@ -184,12 +168,10 @@ final class ZoomMap: UIView {
         let wide = max(88, imageSize.width + 8)
         panel.bounds.size = CGSize(width: wide, height: imageSize.height + 40)
         panel.frame.origin = CGPoint(x: 8 + placement.x * travel.width, y: 8 + placement.y * travel.height)
-        header.frame = CGRect(x: 9, y: 0, width: wide - 65, height: 36)
-        pin.frame = CGRect(x: wide - 56, y: 0, width: 28, height: 36)
-        close.frame = CGRect(x: wide - 28, y: 0, width: 28, height: 36)
+        header.frame = CGRect(x: 9, y: 0, width: wide - 41, height: 36)
+        pin.frame = CGRect(x: wide - 32, y: 0, width: 32, height: 36)
         preview.frame = CGRect(x: (wide - imageSize.width) / 2, y: 36, width: imageSize.width, height: imageSize.height)
         resizeGrip.frame = CGRect(x: wide - 27, y: panel.bounds.height - 27, width: 27, height: 27)
-        outsideTap.excluded = window.map { [panel.convert(panel.bounds, to: $0)] } ?? []
         arrangeHandle()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -244,12 +226,17 @@ final class ZoomMap: UIView {
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {}
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {}
 
-    @objc private func collapse() { collapsed = true; refreshVisibility() }
+    func remoteTouchBegan() {
+        guard available, !pinned, !collapsed else { return }
+        collapsed = true
+        refreshVisibility()
+    }
+
     @objc private func expand() { collapsed = false; refreshVisibility() }
 
     private func refreshPin() {
         let symbol = pinned ? "pin.fill" : "pin.slash"
-        pin.setImage(UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 14, weight: .medium)), for: .normal)
+        pin.setImage(UIImage(systemName: symbol, withConfiguration: Self.headerSymbol), for: .normal)
         pin.accessibilityLabel = pinned ? L("取消钉住地图", "Unpin overview") : L("钉住地图", "Pin overview")
     }
 

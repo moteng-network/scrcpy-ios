@@ -19,6 +19,18 @@ final class TrayLayoutUITests: XCTestCase {
         let attachment = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
         attachment.name = name; attachment.lifetime = .keepAlways; add(attachment)
     }
+
+    private func remotePoint(_ app: XCUIApplication) -> XCUICoordinate {
+        app.descendants(matching: .any).matching(identifier: "remoteSurface").firstMatch
+            .coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.24))
+    }
+
+    private func collapseOverview(_ app: XCUIApplication) {
+        let pin = app.buttons["zoomMapPin"]
+        if pin.label == "Unpin overview" { pin.tap() }
+        remotePoint(app).tap()
+        XCTAssertTrue(app.buttons["zoomMapExpand"].waitForExistence(timeout: 5))
+    }
     func testOutsideTapAndEdgeHandlePersistence() {
         let app=launch(mirror:true)
         let toggle=app.buttons["trayToggle"]
@@ -56,7 +68,7 @@ final class TrayLayoutUITests: XCTestCase {
             app = launch(mirror: true)
         }
         let map = app.descendants(matching: .any).matching(identifier: "zoomMapViewport").firstMatch
-        let collapse = app.buttons["zoomMapCollapse"], expand = app.buttons["zoomMapExpand"]
+        let expand = app.buttons["zoomMapExpand"]
         XCTAssertFalse(map.isHittable)
         app.buttons["trayToggle"].tap()
         app.buttons["trayPin"].tap()
@@ -77,12 +89,13 @@ final class TrayLayoutUITests: XCTestCase {
         head.press(forDuration: 0.1, thenDragTo: head.withOffset(CGVector(dx: 42, dy: -70)))
         XCTAssertEqual(map.frame.minX - before.minX, 42, accuracy: 5)
         XCTAssertEqual(map.frame.minY - before.minY, -70, accuracy: 5)
-        collapse.tap()
+        collapseOverview(app)
         XCTAssertTrue(expand.exists)
         XCTAssertFalse(map.isHittable)
         expand.tap()
         XCTAssertEqual(map.frame.minX - before.minX, 42, accuracy: 5)
         if host != nil {
+            app.buttons["zoomMapPin"].tap()
             app.buttons["trayPin"].tap()
             app.buttons["trayToggle"].tap()
             let surface = app.descendants(matching: .any).matching(identifier: "remoteSurface").firstMatch
@@ -100,7 +113,7 @@ final class TrayLayoutUITests: XCTestCase {
         func showMapHandle(_ app: XCUIApplication) -> XCUIElement {
             app.buttons["trayToggle"].tap()
             app.buttons["trayZoomIn"].tap()
-            app.buttons["zoomMapCollapse"].tap()
+            collapseOverview(app)
             return app.buttons["zoomMapExpand"]
         }
 
@@ -124,7 +137,7 @@ final class TrayLayoutUITests: XCTestCase {
         XCTAssertFalse(map.isHittable)
         handle.tap()
         XCTAssertTrue(map.waitForExistence(timeout: 5))
-        app.buttons["zoomMapCollapse"].tap()
+        collapseOverview(app)
         XCTAssertEqual(handle.frame.midY, saved.midY, accuracy: 4)
 
         app.terminate()
@@ -151,8 +164,9 @@ final class TrayLayoutUITests: XCTestCase {
         XCTAssertTrue(map.waitForExistence(timeout: 5))
         XCTAssertEqual(pin.label, "Unpin overview")
         XCTAssertFalse(app.staticTexts["Map"].exists)
-        let outside = app.coordinate(withNormalizedOffset: CGVector(dx: 0.36, dy: 0.24))
-        outside.tap()
+        XCTAssertFalse(app.buttons["zoomMapCollapse"].exists)
+        let remote = remotePoint(app)
+        remote.tap()
         XCTAssertTrue(map.exists)
         XCTAssertFalse(handle.exists)
 
@@ -176,7 +190,12 @@ final class TrayLayoutUITests: XCTestCase {
 
         pin.tap()
         XCTAssertEqual(pin.label, "Pin overview")
-        outside.tap()
+        let keyboard = app.buttons["keyboard"]
+        keyboard.tap()
+        XCTAssertTrue(app.buttons["key.Ctrl"].waitForExistence(timeout: 5))
+        XCTAssertTrue(map.exists)
+        keyboard.tap()
+        remote.press(forDuration: 0.05, thenDragTo: remote.withOffset(CGVector(dx: 32, dy: 22)))
         XCTAssertTrue(handle.waitForExistence(timeout: 5))
         handle.tap()
         XCTAssertEqual(map.frame.size, resized)
@@ -282,7 +301,7 @@ final class TrayLayoutUITests: XCTestCase {
             if !map.exists {
                 tray.tap()
                 app.buttons["trayZoomIn"].tap()
-                app.buttons["zoomMapCollapse"].tap()
+                collapseOverview(app)
             }
             XCTAssertTrue(tray.exists && map.exists)
             XCTAssertEqual(tray.frame.maxX, surface.frame.maxX, accuracy: 2)
