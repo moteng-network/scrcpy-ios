@@ -96,6 +96,48 @@ final class TrayLayoutUITests: XCTestCase {
         XCTAssertFalse(expand.isHittable)
     }
 
+    func testCollapsedMapHandleMovesAndRemembersEdge() {
+        func showMapHandle(_ app: XCUIApplication) -> XCUIElement {
+            app.buttons["trayToggle"].tap()
+            app.buttons["trayZoomIn"].tap()
+            app.buttons["zoomMapCollapse"].tap()
+            return app.buttons["zoomMapExpand"]
+        }
+
+        let app = launch(mirror: true)
+        let handle = showMapHandle(app)
+        XCTAssertTrue(handle.waitForExistence(timeout: 5))
+        XCTAssertEqual(handle.frame.minX, app.frame.minX, accuracy: 4)
+        let before = handle.frame
+        let center = CGVector(dx: 0.5, dy: 0.5)
+        let start = handle.coordinate(withNormalizedOffset: center)
+        start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -110)))
+        XCTAssertEqual(handle.frame.minX, before.minX, accuracy: 4)
+        XCTAssertLessThan(handle.frame.minY, before.minY - 80)
+
+        handle.coordinate(withNormalizedOffset: center).press(forDuration: 0.1,
+            thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.23)))
+        XCTAssertEqual(handle.frame.maxX, app.frame.maxX, accuracy: 4)
+        let saved = handle.frame
+        let map = app.descendants(matching: .any).matching(identifier: "zoomMapViewport").firstMatch
+        XCTAssertFalse(map.isHittable)
+        handle.tap()
+        XCTAssertTrue(map.waitForExistence(timeout: 5))
+        app.buttons["zoomMapCollapse"].tap()
+        XCTAssertEqual(handle.frame.midY, saved.midY, accuracy: 4)
+
+        app.terminate()
+        let restoredApp = launch(mirror: true, reset: false)
+        let restored = showMapHandle(restoredApp)
+        XCTAssertTrue(restored.waitForExistence(timeout: 5))
+        XCTAssertEqual(restored.frame.maxX, saved.maxX, accuracy: 4)
+        XCTAssertEqual(restored.frame.midY, saved.midY, accuracy: 4)
+        restored.coordinate(withNormalizedOffset: center).press(forDuration: 0.1,
+            thenDragTo: restoredApp.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.70)))
+        XCTAssertEqual(restored.frame.minX, restoredApp.frame.minX, accuracy: 4)
+        snapshot("zoom-map-handle-left")
+    }
+
     func testApplicationSettingsUseAvailableHeight() {
         let app = launch()
         XCTAssertTrue(app.buttons["appSettings"].waitForExistence(timeout:15))

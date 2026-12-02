@@ -152,3 +152,7 @@ UI 新增 `testNewLocalAddressesAndProxyProfile` 与 `testOutsideTapAndEdgeHandl
 ## 1.2.0（8）放大地图
 
 iPhone 和 iPad 模拟器均通过 `testZoomOverviewControlsViewport`，覆盖默认位置、视野移动、地图内双指缩放、标题拖动、收起重开及适应屏幕后隐藏。iPhone 另连接专用 Android 测试端完成同一轮检查。截图确认地图显示完整视频，探针只记录了一次来自主画面的双指操作，地图内的点击、拖动和捏合未到达被控端。
+
+## 1.2.0（9）地图把手
+
+iPhone 和 iPad 模拟器通过 `testCollapsedMapHandleMovesAndRemembersEdge`。验证了同侧上下拖动、左右吸附、拖动保持收起、点击展开，以及重新收起和重启后的边缘与高度还原。

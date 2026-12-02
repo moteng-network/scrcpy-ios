@@ -7,7 +7,7 @@ final class ZoomMap: UIView {
     var onScale: ((CGFloat) -> Void)?
     var onPreviewVisible: ((Bool) -> Void)?
 
-    private let accent = UIColor(red: 0.77, green: 0.66, blue: 1, alpha: 1)
+    private let accent = UIColor(red: 0.94, green: 0.78, blue: 0.47, alpha: 1)
     private let panel = UIView()
     private let header = DragHeader()
     private let close = UIButton(type: .system)
@@ -23,12 +23,15 @@ final class ZoomMap: UIView {
     private var collapsed = false
     private var available = false
     private var showingVideo = false
+    private var handleOnRight = UserDefaults.standard.bool(forKey: "controls.map.right")
+    private var handleHeight = UserDefaults.standard.object(forKey: "controls.map.handleY") as? Double ?? 1
+    private var handleStartY: CGFloat = 0
 
     init(video: AVSampleBufferDisplayLayer) {
         self.video = video
         super.init(frame: .zero)
         isHidden = true
-        panel.backgroundColor = UIColor(red: 0.13, green: 0.10, blue: 0.21, alpha: 0.96)
+        panel.backgroundColor = UIColor(red: 0.14, green: 0.13, blue: 0.11, alpha: 0.96)
         panel.layer.cornerRadius = 10
         panel.layer.borderWidth = 1
         panel.layer.borderColor = accent.cgColor
@@ -75,10 +78,10 @@ final class ZoomMap: UIView {
         configure(handle, symbol: "map", id: "zoomMapExpand")
         handle.backgroundColor = panel.backgroundColor
         handle.layer.cornerRadius = 10
-        handle.layer.maskedCorners = [.layerMaxXMinYCorner, .layerMaxXMaxYCorner]
         handle.layer.borderColor = accent.cgColor
         handle.layer.borderWidth = 1
         handle.addTarget(self, action: #selector(expand), for: .touchUpInside)
+        handle.addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(moveHandle(_:))))
         addSubview(handle)
     }
 
@@ -139,12 +142,40 @@ final class ZoomMap: UIView {
         header.frame = CGRect(x: 9, y: 0, width: wide - 45, height: 36)
         close.frame = CGRect(x: wide - 36, y: 0, width: 36, height: 36)
         preview.frame = CGRect(x: (wide - imageSize.width) / 2, y: 36, width: imageSize.width, height: imageSize.height)
-        handle.frame = CGRect(x: 0, y: max(0, bounds.height - 44), width: 32, height: 44)
+        arrangeHandle()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         video.frame = preview.bounds
         outline.path = UIBezierPath(rect: marker.insetBy(dx: 1, dy: 1)).cgPath
         CATransaction.commit()
+    }
+
+    private var handleTravel: CGFloat { max(0, bounds.height - 44) }
+
+    private func arrangeHandle() {
+        let x = handleOnRight ? max(0, bounds.width - 32) : 0
+        handle.layer.maskedCorners = handleOnRight
+            ? [.layerMinXMinYCorner, .layerMinXMaxYCorner]
+            : [.layerMaxXMinYCorner, .layerMaxXMaxYCorner]
+        handle.frame = CGRect(x: x, y: CGFloat(handleHeight) * handleTravel, width: 32, height: 44)
+    }
+
+    @objc private func moveHandle(_ gesture: UIPanGestureRecognizer) {
+        if gesture.state == .began { handleStartY = handle.frame.minY }
+        if gesture.state == .began || gesture.state == .changed || gesture.state == .ended {
+            let x = gesture.location(in: self).x
+            if x < bounds.width * 0.35 { handleOnRight = false }
+            if x > bounds.width * 0.65 { handleOnRight = true }
+            if handleTravel > 0 {
+                let top = handleStartY + gesture.translation(in: self).y
+                handleHeight = Double(min(1, max(0, top / handleTravel)))
+            }
+            arrangeHandle()
+        }
+        if gesture.state == .ended || gesture.state == .cancelled {
+            UserDefaults.standard.set(handleOnRight, forKey: "controls.map.right")
+            UserDefaults.standard.set(handleHeight, forKey: "controls.map.handleY")
+        }
     }
 
     private var marker: CGRect {
