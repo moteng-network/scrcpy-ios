@@ -5,13 +5,13 @@ final class AIProviderTests: XCTestCase {
     private func provider(_ name: String, models: [String]) -> AIProvider {
         var value = AIProvider()
         value.name = name
-        value.models = models
+        value.models = models.map { AIProviderModel(name: $0) }
         return value
     }
 
     func testDeletingOrEditingProviderRepairsOnlyAnInvalidSelection() throws {
         let first = provider("A", models: ["text", "vision"])
-        var second = provider("B", models: ["claude", " claude "])
+        var second = provider("B", models: [" claude "])
         second.kind = .anthropic
         var config = AIProviders()
         try config.save(first)
@@ -36,15 +36,20 @@ final class AIProviderTests: XCTestCase {
         XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer test-key")
         let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
         XCTAssertEqual(body["model"] as? String, "model-b")
+        XCTAssertNil(body["reasoning_effort"])
         XCTAssertThrowsError(try AIProviderRequest.make(provider: selected, model: "model-b", system: "s", text: "", jpeg: Data([1])))
         selected.kind = .anthropic
         selected.baseURL = ""
-        selected.acceptsImages = true
+        selected.models[0].acceptsImages = true
+        selected.models[0].reasoning = .high
+        selected.models[0].contextSize = 32000
         let image = try AIProviderRequest.make(provider: selected, model: "model-a", system: "s", text: "", jpeg: Data([1]))
         XCTAssertEqual(image.url?.path, "/v1/messages")
         XCTAssertEqual(image.value(forHTTPHeaderField: "x-api-key"), "test-key")
         XCTAssertNil(image.value(forHTTPHeaderField: "Authorization"))
         let imageBody = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(image.httpBody)) as? [String: Any])
+        XCTAssertEqual((imageBody["thinking"] as? [String: String])?["type"], "adaptive")
+        XCTAssertEqual((imageBody["output_config"] as? [String: String])?["effort"], "high")
         let messages = try XCTUnwrap(imageBody["messages"] as? [[String: Any]])
         let content = try XCTUnwrap(messages.last?["content"] as? [[String: Any]])
         let source = try XCTUnwrap(content.first { $0["type"] as? String == "image" }?["source"] as? [String: String])
@@ -54,14 +59,58 @@ final class AIProviderTests: XCTestCase {
         XCTAssertThrowsError(try selected.endpoint())
     }
 
+    func testLegacyProviderMigrationRetainsSettingsAndRenamingKeepsSelection() throws {
+        let saved = #"""
+        {"providers":[{"id":"8AD9C005-2E29-4D04-9D00-969546CEE661","name":"Legacy","kind":"openAI",
+        "baseURL":"https://provider.example","apiKey":"test","models":["first","second"],"acceptsImages":true}],
+        "selection":{"providerID":"8AD9C005-2E29-4D04-9D00-969546CEE661","model":"second"}}
+        """#
+        var config = try JSONDecoder().decode(AIProviders.self, from: Data(saved.utf8))
+        var value = try XCTUnwrap(config.providers.first)
+        XCTAssertEqual(value.models.map(\.acceptsImages), [true, true])
+        value.models[1].name = "renamed"
+        value.models[1].acceptsImages = false
+        value.models[1].reasoning = .medium
+        value.models[1].contextSize = 8192
+        try config.save(value)
+        XCTAssertEqual(config.selection?.model, "renamed")
+        let request = try AIProviderRequest.make(provider: value, model: "renamed", system: "s", text: "task")
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
+        XCTAssertEqual(body["reasoning_effort"] as? String, "medium")
+        let replay = try JSONDecoder().decode(AIProviders.self, from: JSONEncoder().encode(config))
+        XCTAssertEqual(replay.providers.first?.models, value.models)
+    }
+
+    func testPairedEndpointPrefersGUIDAndRejectsAmbiguousAddress() throws {
+        let host = "192.0.2.1"
+        let pairing = AdbService(name: "studio-test", host: host, port: 5000, pairing: true)
+        let wrong = AdbService(name: "other", host: host, port: 5001, pairing: false)
+        let match = AdbService(name: "adb-device-aa", host: host, port: 5002, pairing: false)
+        XCTAssertEqual(AdbService.pairedEndpoint(in: [pairing,wrong,match], guid:"adb-device",host:host,pairingPort:5000), match)
+        XCTAssertNil(AdbService.pairedEndpoint(in:[pairing,wrong,match],guid:nil,host:host,pairingPort:5000))
+        XCTAssertEqual(AdbService.pairedEndpoint(in:[pairing,match],guid:nil,host:host,pairingPort:5000),match)
+    }
+
+    func testObservationBudgetPreservesWholeUIElements() throws {
+        let title = String(repeating: "a", count: 120)
+        let xml = "<hierarchy>" + (1...60).map { "<node text=\"\($0) \(title)\" bounds=\"[0,0][100,100]\"/>" }.joined() + "</hierarchy>"
+        let nodes = try AIControlHierarchy.parse(Data(xml.utf8))
+        var model = AIProviderModel(name: "small"); model.contextSize = 2048
+        let output = try AIObservationBudget.encode(nodes, prefix: "task", system: "rules", model: model, sendsImage: false)
+        let sent = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(output.utf8)) as? [[String: Any]])
+        XCTAssertFalse(sent.isEmpty)
+        XCTAssertLessThan(sent.count, nodes.count)
+        XCTAssertEqual(sent.compactMap { $0["id"] as? Int }, Array(1...sent.count))
+    }
+
     func testControlSettingsMigrateFromBeforeToolsAndPersistOverrides() throws {
         var options = try JSONDecoder().decode(AIProviders.self, from: Data(#"{"providers":[]}"#.utf8))
         XCTAssertTrue(options.control.allows(.key))
-        XCTAssertFalse(options.control.allows(.power))
-        options.control.tools["power"] = true
+        XCTAssertTrue(options.control.allows(.power))
+        options.control.tools["power"] = false
         options.control.tools["tap"] = false
         let restored = try JSONDecoder().decode(AIProviders.self, from: JSONEncoder().encode(options))
-        XCTAssertTrue(restored.control.allows(.power))
+        XCTAssertFalse(restored.control.allows(.power))
         XCTAssertFalse(restored.control.allows(.tap))
     }
 

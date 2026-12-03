@@ -126,7 +126,7 @@ public final class AdbConnection {
     public private(set) var maxData = 256 * 1024
     public var onClose: ((Error) -> Void)?
     public init(host: String, port: Int, identity: AdbIdentity, clientName: String = "scrcpy-ios", proxy: ProxySettings = ProxySettings()) throws { self.clientName = clientName; transport = try SocketTransport(host: host, port: port, proxy: proxy); self.identity = identity }
-    public func connect() throws {
+    public func connect(requireTLS: Bool = false) throws {
         try transport.connect()
         let timeout = DispatchWorkItem { [weak self] in self?.close() }
         DispatchQueue.global().asyncAfter(deadline: .now() + 60, execute: timeout)
@@ -136,6 +136,7 @@ public final class AdbConnection {
         while true {
             let packet = try receive()
             if packet.command == AdbPacket.code("CNXN") {
+                guard !requireTLS || upgraded else { throw ScrcpyError.message("Wireless debugging requires ADB TLS") }
                 guard packet.arg1 >= 4096 else { throw ScrcpyError.message("Invalid ADB peer payload limit") }
                 maxData = min(Int(packet.arg1), 1024 * 1024)
                 Thread.detachNewThread { [self] in pump() }; return
@@ -144,7 +145,7 @@ public final class AdbConnection {
                 guard !upgraded else { throw ScrcpyError.message("Repeated ADB TLS upgrade") }; upgraded=true
                 try send(AdbPacket("STLS",0x01000000)); try transport.startTLS(identity:identity); continue
             }
-            if packet.command == AdbPacket.code("AUTH"), packet.arg0 == 1 {
+            if packet.command == AdbPacket.code("AUTH"), packet.arg0 == 1, !requireTLS {
                 if !signed { try send(AdbPacket("AUTH", 2, 0, identity.sign(packet.payload))); signed = true }
                 else { try send(AdbPacket("AUTH", 3, 0, identity.adbPublicKey(name: clientName))) }
             } else { throw ScrcpyError.message("Unexpected ADB authentication response") }

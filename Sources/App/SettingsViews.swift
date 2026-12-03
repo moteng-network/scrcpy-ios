@@ -12,28 +12,24 @@ struct ApplicationSettings: View {
     @ObservedObject var model: AppModel
     @Environment(\.dismiss) private var dismiss
     @State private var aiSettings = false
-    private var versionText: String {
-        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
-        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? ""
-        return L("版本 ","Version ") + version + " (" + build + ")"
-    }
+    @State private var showingAbout = false
     var body: some View {
         SheetPanel(title:L("设置","Settings"),subtitle:"",model:model) {
-            SettingsColumns {
-                VStack(alignment:.leading,spacing:16) {
-                    deviceName
-                    LanguageRow(model:model)
-                    Button { aiSettings = true } label: {
-                        Label(L("AI 控制","AI control"), systemImage: "cpu")
-                    }.buttonStyle(AppButton()).accessibilityIdentifier("aiProviders")
-                }
-            } trailing: {
-                about
+            VStack(alignment:.leading,spacing:16) {
+                deviceName
+                LanguageRow(model:model)
+                Button { aiSettings = true } label: {
+                    Label(L("AI 控制","AI control"), systemImage: "cpu")
+                }.buttonStyle(AppButton()).accessibilityIdentifier("aiProviders")
+                Button { showingAbout = true } label: {
+                    Label(L("关于","About"), systemImage: "info.circle")
+                }.buttonStyle(AppButton()).accessibilityIdentifier("appAbout")
             }
         } footer: { Button(L("完成","Done")) { dismiss() }.buttonStyle(AppButton(primary:true)).accessibilityIdentifier("settingsDone") }
         .sheet(isPresented: $aiSettings) {
             AIControlSettingsView(model: model, store: model.aiProviders).presentationDetents([.large])
         }
+        .sheet(isPresented: $showingAbout) { AboutSettings(model: model).presentationDetents([.large]) }
     }
     private var deviceName: some View {
         VStack(alignment:.leading,spacing:8) {
@@ -42,9 +38,26 @@ struct ApplicationSettings: View {
             Text(L("Android 将显示为：","Shown on Android as: ")+model.advertisedLocalName).font(.system(size:11)).foregroundStyle(Theme.muted)
         }
     }
-    private var about: some View {
+}
+
+private struct AboutSettings: View {
+    @ObservedObject var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+    private var versionText: String {
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
+        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? ""
+        return L("版本 ","Version ") + version + " (" + build + ")"
+    }
+    var body: some View {
+        SheetPanel(title:L("关于","About"),subtitle:"",model:model) {
+            details
+        } footer: {
+            Button(L("完成","Done")) { dismiss() }.buttonStyle(AppButton(primary:true)).accessibilityIdentifier("aboutDone")
+        }
+    }
+
+    private var details: some View {
         VStack(alignment:.leading,spacing:16) {
-            Text(L("关于","About")).font(.system(size:12,weight:.semibold)).foregroundStyle(Theme.muted)
             HStack(spacing:12) { Image("AppMark").resizable().frame(width:48,height:48).clipShape(RoundedRectangle(cornerRadius:12)); VStack(alignment:.leading,spacing:5) { Text(L("远控 · scrcpy","Remote · scrcpy")).font(.system(size:20,weight:.bold)); Text(L("用 iPhone 或 iPad 控制 Android。","Control Android from iPhone or iPad.")).font(.system(size:12)).foregroundStyle(Theme.muted) } }
             Text(versionText).font(.system(size:13)).accessibilityIdentifier("appVersion")
             Text(L("开源许可 · GPL-3.0","License · GPL-3.0")).font(.system(size:12)).foregroundStyle(Theme.muted)

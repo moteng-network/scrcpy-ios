@@ -3,7 +3,6 @@ import Foundation
 public enum AIControlTool: String, CaseIterable, Codable, Identifiable {
     case tap, point, swipe, back, home, text, image, key, rotate, vibrate, display, power
     public var id: String { rawValue }
-    public var enabledByDefault: Bool { ![.display, .power, .vibrate].contains(self) }
 
     public var example: String {
         switch self {
@@ -29,7 +28,7 @@ public struct AIControlSettings: Codable {
     public var servers: [AIMCPServer] = []
     public init() {}
 
-    public func allows(_ tool: AIControlTool) -> Bool { tools[tool.rawValue] ?? tool.enabledByDefault }
+    public func allows(_ tool: AIControlTool) -> Bool { tools[tool.rawValue] ?? true }
 }
 
 public struct AISkill: Codable, Identifiable {

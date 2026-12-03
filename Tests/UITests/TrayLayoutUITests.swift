@@ -217,9 +217,8 @@ final class TrayLayoutUITests: XCTestCase {
         XCTAssertGreaterThan(done.frame.maxY,app.frame.height*0.85)
         XCTAssertLessThan(app.staticTexts["Settings"].frame.minY,app.frame.height*0.25)
         if app.frame.width > 600 {
-            XCTAssertTrue(app.buttons["privacyPolicy"].isHittable)
-            XCTAssertGreaterThan(app.buttons["privacyPolicy"].frame.minX,field.frame.midX)
-            XCTAssertLessThan(done.frame.minY-app.buttons["languagePicker"].frame.maxY,120)
+            XCTAssertTrue(app.buttons["appAbout"].isHittable)
+            XCTAssertFalse(app.buttons["privacyPolicy"].exists)
             XCTAssertFalse(app.buttons["settingsScrollHint"].exists)
         }
         snapshot("application-settings-full-height")
@@ -340,8 +339,10 @@ final class TrayLayoutUITests: XCTestCase {
         form.buttons["appSettings"].tap()
         XCTAssertTrue(form.buttons["settingsDone"].waitForExistence(timeout:5))
         if form.buttons["settingsScrollHint"].exists { form.buttons["settingsScrollHint"].tap() }
-        XCTAssertTrue(form.buttons["privacyPolicy"].isHittable)
+        XCTAssertTrue(form.buttons["appAbout"].isHittable)
         XCTAssertTrue(form.buttons["settingsDone"].isHittable)
+        form.buttons["appAbout"].tap()
+        XCTAssertTrue(form.buttons["privacyPolicy"].waitForExistence(timeout:5))
         snapshot("application-settings-landscape")
     }
     func testTrayPreferencesSurviveRelaunch() {

@@ -40,11 +40,23 @@ final class ScrcpyUITests: XCTestCase {
         XCTAssertEqual(app.textFields["proxyHost"].value as? String,"proxy.example");XCTAssertEqual(app.textFields["proxyPort"].value as? String,"1080")
         snapshot(app,"proxy-profile-restored")
     }
+    func testAboutIsInItsOwnPage() {
+        let app = launch()
+        XCTAssertTrue(app.buttons["appSettings"].waitForExistence(timeout:15))
+        app.buttons["appSettings"].tap(); XCTAssertTrue(app.buttons["appAbout"].waitForExistence(timeout:5))
+        XCTAssertFalse(app.staticTexts["appVersion"].exists)
+        app.buttons["appAbout"].tap()
+        XCTAssertTrue(app.staticTexts["appVersion"].waitForExistence(timeout:5))
+        snapshot(app,"settings-english")
+        app.buttons["aboutDone"].tap()
+        XCTAssertTrue(app.buttons["settingsDone"].waitForExistence(timeout:5))
+    }
+
     func testConfigurationAndLanguage() throws {
         let app = launch(); XCTAssertTrue(app.buttons["connect"].waitForExistence(timeout:15))
         replace(app.textFields["host"],"draft-device.example")
-        app.buttons["appSettings"].tap(); XCTAssertTrue(app.staticTexts["About"].waitForExistence(timeout:5)); XCTAssertTrue(app.staticTexts["appVersion"].exists)
-        snapshot(app,"settings-english")
+        app.buttons["appSettings"].tap()
+        XCTAssertTrue(app.buttons["appAbout"].waitForExistence(timeout:5))
         app.buttons["languagePicker"].tap(); app.buttons["简体中文"].tap(); app.buttons["settingsDone"].tap()
         XCTAssertEqual(app.textFields["host"].value as? String,"draft-device.example"); XCTAssertTrue(app.staticTexts["远程控制"].exists)
         app.buttons["appSettings"].tap(); app.buttons["languagePicker"].tap(); app.buttons["English"].tap(); app.buttons["settingsDone"].tap()
@@ -88,11 +100,8 @@ final class ScrcpyUITests: XCTestCase {
         } else {
             XCTAssertTrue(app.images["pairingQRCode"].waitForExistence(timeout:10)); print("PAIR_QR_READY"); snapshot(app,"pairing-live-qr")
         }
-        XCTAssertTrue(app.descendants(matching:.any).matching(identifier:"pairingSuccess").firstMatch.waitForExistence(timeout:80)); snapshot(app,"wireless-paired")
-        XCTAssertEqual(app.textFields["pairedConnectPort"].value as? String,"15555")
-        app.buttons["connectPaired"].tap()
         let state=app.staticTexts["connectionState"]
-        XCTAssertTrue(state.waitForExistence(timeout:15))
+        XCTAssertTrue(state.waitForExistence(timeout:85))
         let deadline=Date().addingTimeInterval(90)
         while state.value as? String != "ready" && Date()<deadline { sleep(1) }
         XCTAssertEqual(state.value as? String,"ready"); snapshot(app,"wireless-tls-video")

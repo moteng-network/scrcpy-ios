@@ -11,16 +11,71 @@ public enum AIProviderProtocol: String, Codable, CaseIterable {
     }
 }
 
+public enum AIReasoningEffort: String, Codable, CaseIterable {
+    case standard, low, medium, high
+}
+
+public struct AIProviderModel: Codable, Identifiable, Equatable {
+    public var id = UUID()
+    public var name: String
+    public var acceptsImages: Bool
+    public var reasoning: AIReasoningEffort = .standard
+    public var contextSize: Int?
+
+    public init(name: String = "", acceptsImages: Bool = false) {
+        self.name = name
+        self.acceptsImages = acceptsImages
+    }
+
+    public func validated() throws -> Self {
+        var value = self
+        value.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.name.isEmpty, !value.name.contains(where: \.isNewline),
+              contextSize.map({ (2048...10_000_000).contains($0) }) ?? true else { throw AIProviderError.model }
+        return value
+    }
+
+    public var outputReserve: Int { reasoning == .standard ? 1024 : min(4096, max(1024, (contextSize ?? 16384) / 4)) }
+}
+
 public struct AIProvider: Codable, Identifiable, Equatable {
     public var id = UUID()
     public var name = ""
     public var kind: AIProviderProtocol = .openAI
     public var baseURL = ""
     public var apiKey = ""
-    public var models: [String] = []
-    public var acceptsImages = false
+    public var models: [AIProviderModel] = []
 
     public init() {}
+
+    private enum CodingKeys: String, CodingKey { case id, name, kind, baseURL, apiKey, models, acceptsImages }
+
+    public init(from decoder: Decoder) throws {
+        let stored = try decoder.container(keyedBy: CodingKeys.self)
+        id = try stored.decode(UUID.self, forKey: .id)
+        name = try stored.decode(String.self, forKey: .name)
+        kind = try stored.decode(AIProviderProtocol.self, forKey: .kind)
+        baseURL = try stored.decode(String.self, forKey: .baseURL)
+        apiKey = try stored.decode(String.self, forKey: .apiKey)
+        if let names = try? stored.decode([String].self, forKey: .models) {
+            let images = try stored.decodeIfPresent(Bool.self, forKey: .acceptsImages) ?? false
+            models = names.map { AIProviderModel(name: $0, acceptsImages: images) }
+        } else {
+            models = try stored.decode([AIProviderModel].self, forKey: .models)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var stored = encoder.container(keyedBy: CodingKeys.self)
+        try stored.encode(id, forKey: .id)
+        try stored.encode(name, forKey: .name)
+        try stored.encode(kind, forKey: .kind)
+        try stored.encode(baseURL, forKey: .baseURL)
+        try stored.encode(apiKey, forKey: .apiKey)
+        try stored.encode(models, forKey: .models)
+    }
+
+    public func model(named name: String) -> AIProviderModel? { models.first { $0.name == name } }
 
     public func validated() throws -> AIProvider {
         var provider = self
@@ -28,10 +83,9 @@ public struct AIProvider: Codable, Identifiable, Equatable {
         provider.baseURL = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
         if provider.baseURL.isEmpty { provider.baseURL = kind.defaultURL }
         provider.apiKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        var seen = Set<String>()
-        provider.models = models.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty && seen.insert($0).inserted }
-        guard !provider.name.isEmpty, !provider.models.isEmpty, !provider.apiKey.contains(where: \.isNewline) else {
+        provider.models = try models.map { try $0.validated() }
+        guard !provider.name.isEmpty, !provider.models.isEmpty, !provider.apiKey.contains(where: \.isNewline),
+              Set(provider.models.map(\.name)).count == provider.models.count else {
             throw AIProviderError.configuration
         }
         _ = try provider.endpoint()
@@ -84,13 +138,18 @@ public struct AIProviders: Codable {
 
     public var choices: [AIModelChoice] {
         providers.flatMap { provider in
-            provider.models.map { AIModelChoice(providerID: provider.id, model: $0) }
+            provider.models.map { AIModelChoice(providerID: provider.id, model: $0.name) }
         }
     }
 
     public mutating func save(_ value: AIProvider) throws {
         let value = try value.validated()
         if let index = providers.firstIndex(where: { $0.id == value.id }) {
+            if let choice = selection, choice.providerID == value.id,
+               let original = providers[index].model(named: choice.model),
+               let updated = value.models.first(where: { $0.id == original.id }) {
+                selection = AIModelChoice(providerID: value.id, model: updated.name)
+            }
             providers[index] = value
         } else {
             providers.append(value)
@@ -109,23 +168,23 @@ public struct AIProviders: Codable {
     }
 
     public func provider(for choice: AIModelChoice) -> AIProvider? {
-        providers.first { $0.id == choice.providerID && $0.models.contains(choice.model) }
+        providers.first { $0.id == choice.providerID && $0.model(named: choice.model) != nil }
     }
 }
 
 public enum AIProviderError: Error {
-    case configuration, address, credentials, response, status(Int)
+    case configuration, model, context, address, credentials, response, status(Int)
 }
 
 public enum AIProviderRequest {
     public static func make(provider: AIProvider, model: String, system: String, text: String, jpeg: Data? = nil) throws -> URLRequest {
-        guard provider.models.contains(model) else { throw AIProviderError.configuration }
+        guard let options = provider.model(named: model) else { throw AIProviderError.configuration }
         var request = URLRequest(url: try provider.endpoint(), timeoutInterval: 60)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         var content: [[String: Any]] = [["type": "text", "text": text]]
         if let jpeg {
-            guard provider.acceptsImages else { throw AIProviderError.configuration }
+            guard options.acceptsImages else { throw AIProviderError.configuration }
             let image = jpeg.base64EncodedString()
             switch provider.kind {
             case .openAI:
@@ -138,6 +197,8 @@ public enum AIProviderRequest {
         switch provider.kind {
         case .openAI:
             if !provider.apiKey.isEmpty { request.setValue("Bearer " + provider.apiKey, forHTTPHeaderField: "Authorization") }
+            if options.reasoning != .standard { body["reasoning_effort"] = options.reasoning.rawValue }
+            if options.contextSize != nil { body["max_completion_tokens"] = options.outputReserve }
             body["messages"] = [
                 ["role": "system", "content": system],
                 ["role": "user", "content": jpeg == nil ? text as Any : content]
@@ -145,7 +206,11 @@ public enum AIProviderRequest {
         case .anthropic:
             if !provider.apiKey.isEmpty { request.setValue(provider.apiKey, forHTTPHeaderField: "x-api-key") }
             request.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
-            body["max_tokens"] = 1024
+            body["max_tokens"] = options.outputReserve
+            if options.reasoning != .standard {
+                body["thinking"] = ["type": "adaptive"]
+                body["output_config"] = ["effort": options.reasoning.rawValue]
+            }
             body["system"] = system
             body["messages"] = [["role": "user", "content": content]]
         }
@@ -166,5 +231,27 @@ public enum AIProviderRequest {
         }
         guard let text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw AIProviderError.response }
         return text
+    }
+}
+
+
+public enum AIObservationBudget {
+    public static func encode(_ nodes: [AIControlNode], prefix: String, system: String, model: AIProviderModel,
+                              sendsImage: Bool) throws -> String {
+        let encoder = JSONEncoder()
+        guard let context = model.contextSize else { return String(decoding: try encoder.encode(nodes), as: UTF8.self) }
+        let available = (context - model.outputReserve - (sendsImage ? 1600 : 0) - 128) * 3
+            - prefix.utf8.count - system.utf8.count
+        guard available >= 2 else { throw AIProviderError.context }
+        var used = 2
+        var observations: [String] = []
+        for node in nodes {
+            let encoded = try encoder.encode(node)
+            let additional = encoded.count + (observations.isEmpty ? 0 : 1)
+            if used + additional > available { break }
+            observations.append(String(decoding: encoded, as: UTF8.self))
+            used += additional
+        }
+        return "[" + observations.joined(separator: ",") + "]"
     }
 }

@@ -2,16 +2,17 @@ import SwiftUI
 
 struct MirrorView: View {
     @ObservedObject var model: AppModel
-    let showSettings: () -> Void, showText: () -> Void
+    let showSettings: () -> Void, showText: () -> Void, showAI: () -> Void
     @State private var confirmDisconnect = false
-    private func icon(_ symbol: String, name: String, id: String, action: @escaping () -> Void) -> some View {
-        Button(action:action) { Image(systemName:symbol).font(.system(size:19,weight:.medium)).frame(width:42,height:42).foregroundStyle(id == "keyboard" && model.keyboardVisible ? Theme.accent : .white).background(Theme.card).clipShape(RoundedRectangle(cornerRadius:10)) }.accessibilityLabel(name).accessibilityIdentifier(id)
+    private func icon(_ symbol: String, name: String, id: String, width: CGFloat = 42, action: @escaping () -> Void) -> some View {
+        Button(action:action) { Image(systemName:symbol).font(.system(size:19,weight:.medium)).frame(width:width,height:42).foregroundStyle(id == "keyboard" && model.keyboardVisible ? Theme.accent : .white).background(Theme.card).clipShape(RoundedRectangle(cornerRadius:10)) }.accessibilityLabel(name).accessibilityIdentifier(id)
     }
-    private var back: some View { icon("chevron.left",name:L("返回","Back"),id:"navBack") { model.key(4) } }
-    private var home: some View { icon("house",name:"Home",id:"navHome") { model.key(3) } }
-    private var recent: some View { icon("square.on.square",name:L("最近任务","Recents"),id:"navRecent") { model.key(187) } }
-    private var keyboard: some View { icon("keyboard",name:L("虚拟键盘","Virtual keyboard"),id:"keyboard") { model.toggleKeyboard() } }
-    private var settings: some View { icon("gearshape",name:L("远控设置","Remote settings"),id:"runtimeSettings",action:showSettings) }
+    private func back(_ width: CGFloat) -> some View { icon("chevron.left",name:L("返回","Back"),id:"navBack",width:width) { model.key(4) } }
+    private func home(_ width: CGFloat) -> some View { icon("house",name:"Home",id:"navHome",width:width) { model.key(3) } }
+    private func recent(_ width: CGFloat) -> some View { icon("square.on.square",name:L("最近任务","Recents"),id:"navRecent",width:width) { model.key(187) } }
+    private func keyboard(_ width: CGFloat) -> some View { icon("keyboard",name:L("虚拟键盘","Virtual keyboard"),id:"keyboard",width:width) { model.toggleKeyboard() }.disabled(model.profile.viewOnly) }
+    private func ai(_ width: CGFloat) -> some View { icon("sparkles",name:L("AI 控制","AI control"),id:"mirrorAIControl",width:width,action:showAI).disabled(model.aiSession == nil) }
+    private func settings(_ width: CGFloat) -> some View { icon("gearshape",name:L("远控设置","Remote settings"),id:"runtimeSettings",width:width,action:showSettings) }
     private var status: some View {
         Text((model.ready ? "● " : "") + model.status + (model.deviceName.isEmpty ? "" : "\n"+model.deviceName))
             .font(.system(size:10)).foregroundStyle(model.ready ? Theme.accent : Theme.muted).multilineTextAlignment(.center).lineLimit(5).minimumScaleFactor(0.6)
@@ -34,14 +35,17 @@ struct MirrorView: View {
                         status.frame(width:44).padding(.vertical,22)
                         canvas.frame(maxWidth:.infinity,maxHeight:.infinity)
                         if model.keyboardVisible && !model.profile.viewOnly { VirtualKeyboard(model:model,showText:showText,compact:true).frame(width:min(380,geometry.size.width*0.45)) }
-                        VStack(spacing:7) { Spacer(minLength:0); if model.profile.showNavigation { back; home; recent }; keyboard.disabled(model.profile.viewOnly); settings; Spacer(minLength:0) }.padding(.vertical,8)
+                        VStack(spacing:7) { Spacer(minLength:0); if model.profile.showNavigation { back(42); home(42); recent(42) }; keyboard(42); ai(42); settings(42); Spacer(minLength:0) }.padding(.vertical,8)
                     }.padding(.horizontal,5)
                 } else {
                     canvas.frame(maxWidth:.infinity,maxHeight:.infinity)
                     if model.keyboardVisible && !model.profile.viewOnly { VirtualKeyboard(model:model,showText:showText).padding(.horizontal,4).padding(.top,4) }
-                    ZStack {
-                        HStack { status.frame(width:74); Spacer(); HStack(spacing:4) { keyboard.disabled(model.profile.viewOnly); settings } }
-                        if model.profile.showNavigation { HStack(spacing:4) { back; home; recent } }
+                    let width = min(42, max(26, (geometry.size.width - 80) / 6))
+                    HStack(spacing:6) {
+                        status.frame(minWidth:0,maxWidth:.infinity)
+                        if model.profile.showNavigation { HStack(spacing:4) { back(width); home(width); recent(width) } }
+                        Spacer(minLength:0)
+                        HStack(spacing:4) { keyboard(width); ai(width); settings(width) }
                     }.frame(height:50).padding(.horizontal,6).padding(.top,3)
                 }
             }

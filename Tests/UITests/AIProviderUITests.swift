@@ -50,10 +50,14 @@ final class AIProviderUITests: XCTestCase {
             XCTAssertTrue(nameField.waitForExistence(timeout: 10), app.debugDescription)
             nameField.tap()
             nameField.typeText(name)
-            let models = app.textViews["aiProviderModels"]
-            if !models.isHittable { app.swipeUp() }
-            models.tap()
-            models.typeText(model)
+            let addModel = app.buttons["aiProviderAddModel"]
+            if !addModel.isHittable { app.swipeUp() }
+            addModel.tap()
+            let modelID = app.textFields["aiModelName"]
+            XCTAssertTrue(modelID.waitForExistence(timeout: 6))
+            modelID.tap()
+            modelID.typeText(model)
+            app.buttons["aiModelSave"].tap()
             app.buttons["aiProviderSave"].tap()
             XCTAssertTrue(app.buttons["aiProviderAdd"].waitForExistence(timeout: 6))
         }

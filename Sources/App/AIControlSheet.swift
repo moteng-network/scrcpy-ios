@@ -41,7 +41,7 @@ struct AIControlSheet: View {
                             .font(.caption).foregroundStyle(Theme.muted)
                     } else if let choice = store.configuration.selection,
                               let provider = store.configuration.provider(for: choice) {
-                        let description = provider.acceptsImages && store.configuration.control.allows(.image)
+                        let description = provider.model(named: choice.model)?.acceptsImages == true && store.configuration.control.allows(.image)
                             ? L("任务、界面文字和按需取得的投屏图像会发送给 ","The task, on-screen text, and any needed video frame are sent to ")
                             : L("任务和界面文字会发送给 ","The task and on-screen text are sent to ")
                         Text(description + provider.name + "。").font(.caption).foregroundStyle(Theme.muted)
@@ -53,13 +53,19 @@ struct AIControlSheet: View {
                         if AIVoiceInput.supported { voiceControls }
                     }
                 } else {
+                    Text(L("一次购买解锁 AI 控制。模型调用费由你选择的提供商结算。",
+                           "Unlock AI control with a one-time purchase. Your chosen provider bills model usage separately."))
+                        .font(.subheadline).foregroundStyle(Theme.muted)
                     if let product = access.product {
                         Button(L("解锁 AI 控制","Unlock AI control") + " · " + product.displayPrice) {
                             performPurchase { try await access.purchase() }
                         }.buttonStyle(AppButton(primary: true)).disabled(purchasing)
                     }
                     Button(L("恢复购买","Restore purchases")) {
-                        performPurchase { try await access.restore() }
+                        performPurchase {
+                            try await access.restore()
+                            if !access.unlocked { status = L("这个商店账号没有已购买的 AI 控制。","This store account has no AI control purchase.") }
+                        }
                     }.buttonStyle(AppButton()).disabled(purchasing)
                 }
                 if purchasing || running != nil { ProgressView() }
@@ -178,7 +184,8 @@ struct AIControlSheet: View {
 
     @MainActor private func run(_ task: String, using choice: AIModelChoice, provider: AIProvider, session: ScrcpySession,
                                 settings: AIControlSettings, skill: AISkill?) async throws -> String {
-        let imageAllowed = provider.acceptsImages && settings.allows(.image)
+        guard let modelOptions = provider.model(named: choice.model) else { throw AIProviderError.model }
+        let imageAllowed = modelOptions.acceptsImages && settings.allows(.image)
         let enabled = AIControlTool.allCases.filter { settings.allows($0) && ($0 != .image && $0 != .point || imageAllowed) }
         var catalog = enabled.map(\.example).joined(separator: "\n")
         if enabled.contains(.key) { catalog += "\n" + AIKeyStroke.description }
@@ -217,8 +224,10 @@ struct AIControlSheet: View {
                 if width != model.videoWidth || height != model.videoHeight { continue }
             }
             try check(session)
-            let screen = String(decoding: try JSONEncoder().encode(nodes), as: UTF8.self)
-            let prompt = "Task: \(task)\(skillPrompt)\nAvailable actions:\n\(catalog)\nImages enabled: \(imageAllowed)\nRecent actions: \(history.suffix(5).joined(separator: ", "))\nLatest tool result: \(toolResult)\nUI nodes: \(screen)"
+            let prefix = "Task: \(task)\(skillPrompt)\nAvailable actions:\n\(catalog)\nImages enabled: \(imageAllowed)\nRecent actions: \(history.suffix(5).joined(separator: ", "))\nLatest tool result: \(toolResult)\nUI nodes: "
+            let screen = try AIObservationBudget.encode(nodes, prefix: prefix, system: AIControlMove.instructions,
+                                                        model: modelOptions, sendsImage: jpeg != nil)
+            let prompt = prefix + screen
             let reply = try await AIModelClient.send(provider: provider, model: choice.model,
                 system: AIControlMove.instructions, text: prompt, jpeg: jpeg)
             let move = try AIControlMove.parse(reply)

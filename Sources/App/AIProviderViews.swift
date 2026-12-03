@@ -10,7 +10,9 @@ private extension AIProviderProtocol {
 func aiErrorMessage(_ error: Error) -> String {
     switch error as? AIProviderError {
     case .address: return L("请输入有效的 HTTPS 接口地址。","Enter a valid HTTPS API address.")
-    case .configuration: return L("请填写名称和至少一个模型。","Enter a name and at least one model.")
+    case .configuration: return L("请填写名称并至少添加一个模型，模型名不能重复。","Enter a name and add at least one model with a unique ID.")
+    case .model: return L("请填写模型 ID。上下文长度可留空，或填 2048 至 10000000。","Enter a model ID. Leave context size blank or enter 2048–10000000.")
+    case .context: return L("任务和工具定义超出模型的上下文设置。","The task and tool definitions exceed the configured model context.")
     case .credentials: return L("无法访问本机安全存储。","Could not access secure storage on this device.")
     case .response: return L("模型返回了无法读取的结果。","The model returned an unreadable response.")
     case .status(let code):
@@ -32,14 +34,14 @@ struct AIModelMenu: View {
         Menu {
             ForEach(configuration.providers) { provider in
                 Section(provider.name) {
-                    ForEach(provider.models, id: \.self) { model in
-                        let choice = AIModelChoice(providerID: provider.id, model: model)
+                    ForEach(provider.models) { model in
+                        let choice = AIModelChoice(providerID: provider.id, model: model.name)
                         Button {
                             do { try store.select(choice) }
                             catch { onError(error) }
                         } label: {
-                            if configuration.selection == choice { Label(model, systemImage: "checkmark") }
-                            else { Text(model) }
+                            if configuration.selection == choice { Label(model.name, systemImage: "checkmark") }
+                            else { Text(model.name) }
                         }
                     }
                 }
@@ -88,7 +90,7 @@ struct AIProviderSettings: View {
                         HStack {
                             VStack(alignment: .leading, spacing: 5) {
                                 Text(provider.name).font(.headline)
-                                Text(provider.kind.title + " · " + provider.models.joined(separator: ", "))
+                                Text(provider.kind.title + " · " + provider.models.map(\.name).joined(separator: ", "))
                                     .font(.caption).foregroundStyle(Theme.muted).lineLimit(2)
                             }
                             Spacer()
@@ -118,7 +120,7 @@ private struct AIProviderEditor: View {
     @ObservedObject var store: AIProviderStore
     let close: () -> Void
     @State private var draft: AIProvider
-    @State private var models: String
+    @State private var editModel: AIProviderModel?
     @State private var error: String?
     @State private var confirmDelete = false
 
@@ -127,7 +129,6 @@ private struct AIProviderEditor: View {
         self.store = store
         self.close = close
         _draft = State(initialValue: provider)
-        _models = State(initialValue: provider.models.joined(separator: "\n"))
     }
 
     private func field<Content: View>(_ name: String, @ViewBuilder content: () -> Content) -> some View {
@@ -139,8 +140,17 @@ private struct AIProviderEditor: View {
     }
 
     var body: some View {
+        if let editModel {
+            AIProviderModelEditor(app: model, initial: editModel, save: saveModel, close: { self.editModel = nil })
+                .id(editModel.id)
+        } else {
+            providerForm
+        }
+    }
+
+    private var providerForm: some View {
         let existing = store.configuration.providers.contains(where: { $0.id == draft.id })
-        SheetPanel(title: existing ? L("编辑提供商","Edit provider") : L("添加提供商","Add provider"),
+        return SheetPanel(title: existing ? L("编辑提供商","Edit provider") : L("添加提供商","Add provider"),
                    subtitle: "", model: model) {
             VStack(alignment: .leading, spacing: 16) {
                 field(L("名称","Name")) {
@@ -160,11 +170,19 @@ private struct AIProviderEditor: View {
                     SecureField(L("按提供商要求填写","Enter if required"), text: $draft.apiKey)
                         .accessibilityIdentifier("aiProviderKey")
                 }
-                field(L("模型（每行一个）","Models, one per line")) {
-                    TextEditor(text: $models).frame(minHeight: 78).scrollContentBackground(.hidden)
-                        .accessibilityIdentifier("aiProviderModels")
+                Text(L("模型","Models")).font(.subheadline.weight(.semibold))
+                ForEach(draft.models) { option in
+                    Button { editModel = option } label: {
+                        HStack {
+                            Text(option.name).lineLimit(1)
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                        }
+                    }.buttonStyle(AppButton())
                 }
-                Toggle(L("模型支持图像输入","Models accept images"), isOn: $draft.acceptsImages)
+                Button { editModel = AIProviderModel() } label: {
+                    Label(L("添加模型","Add model"), systemImage: "plus")
+                }.buttonStyle(AppButton()).accessibilityIdentifier("aiProviderAddModel")
                 if let error { Text(error).font(.caption).foregroundStyle(Color.red) }
                 if existing {
                     Button(role: .destructive) { confirmDelete = true } label: {
@@ -187,11 +205,80 @@ private struct AIProviderEditor: View {
         }
     }
 
+    private func saveModel(_ value: AIProviderModel?) throws {
+        if let value {
+            guard !draft.models.contains(where: { $0.id != value.id && $0.name == value.name }) else { throw AIProviderError.configuration }
+            if let index = draft.models.firstIndex(where: { $0.id == value.id }) { draft.models[index] = value }
+            else { draft.models.append(value) }
+        } else if let editModel {
+            draft.models.removeAll { $0.id == editModel.id }
+        }
+        editModel = nil
+    }
+
     private func save() {
         do {
-            draft.models = models.split(whereSeparator: \.isNewline).map(String.init)
             try store.save(draft)
             close()
+        } catch { self.error = aiErrorMessage(error) }
+    }
+}
+
+
+private struct AIProviderModelEditor: View {
+    @ObservedObject var app: AppModel
+    @State var draft: AIProviderModel
+    @State private var contextSize: String
+    @State private var error: String?
+    let save: (AIProviderModel?) throws -> Void
+    let close: () -> Void
+    let existing: Bool
+
+    init(app: AppModel, initial: AIProviderModel, save: @escaping (AIProviderModel?) throws -> Void, close: @escaping () -> Void) {
+        self.app = app
+        _draft = State(initialValue: initial)
+        _contextSize = State(initialValue: initial.contextSize.map(String.init) ?? "")
+        self.save = save
+        self.close = close
+        existing = !initial.name.isEmpty
+    }
+
+    var body: some View {
+        SheetPanel(title: existing ? L("编辑模型","Edit model") : L("添加模型","Add model"), subtitle: "", model: app) {
+            VStack(alignment: .leading, spacing: 14) {
+                TextField(L("模型 ID","Model ID"), text: $draft.name)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled().padding(12).background(Theme.field)
+                    .accessibilityIdentifier("aiModelName")
+                Toggle(L("支持图像输入","Accepts images"), isOn: $draft.acceptsImages).accessibilityIdentifier("aiModelImages")
+                Picker(L("思考深度","Reasoning effort"), selection: $draft.reasoning) {
+                    Text(L("由模型决定","Provider default")).tag(AIReasoningEffort.standard)
+                    Text(L("低","Low")).tag(AIReasoningEffort.low)
+                    Text(L("中","Medium")).tag(AIReasoningEffort.medium)
+                    Text(L("高","High")).tag(AIReasoningEffort.high)
+                }.accessibilityIdentifier("aiModelReasoning")
+                Text(L("上下文长度（tokens）","Context size (tokens)")).font(.subheadline)
+                TextField(L("自动","Automatic"), text: $contextSize).keyboardType(.numberPad).padding(12).background(Theme.field)
+                    .accessibilityIdentifier("aiModelContext")
+                if let error { Text(error).foregroundStyle(Color.red).font(.footnote) }
+                if existing {
+                    Button(L("删除模型","Delete model"), role: .destructive) { apply(nil) }.buttonStyle(AppButton(danger: true))
+                }
+            }
+        } footer: {
+            HStack {
+                Button(L("取消","Cancel"), action: close).buttonStyle(AppButton())
+                Button(L("保存","Save")) { apply(draft) }.buttonStyle(AppButton(primary: true)).accessibilityIdentifier("aiModelSave")
+            }
+        }
+    }
+
+    private func apply(_ value: AIProviderModel?) {
+        do {
+            guard var value else { try save(nil); return }
+            let input = contextSize.trimmingCharacters(in: .whitespacesAndNewlines)
+            value.contextSize = Int(input)
+            guard input.isEmpty || value.contextSize != nil else { throw AIProviderError.model }
+            try save(value.validated())
         } catch { self.error = aiErrorMessage(error) }
     }
 }
