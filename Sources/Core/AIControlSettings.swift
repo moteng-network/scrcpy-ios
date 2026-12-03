@@ -3,6 +3,19 @@ import Foundation
 public enum AIControlTool: String, CaseIterable, Codable, Identifiable {
     case tap, point, swipe, back, home, text, image, key, rotate, vibrate, display, power
     case openSettings = "open_settings"
+    case currentTime = "current_time", location, calculate
+    case listFiles = "list_files", readFile = "read_file", writeFile = "write_file"
+
+    public enum Group: CaseIterable { case interface, device, environment, workspace }
+
+    public var group: Group {
+        switch self {
+        case .rotate,.vibrate,.display,.power: return .device
+        case .currentTime,.location,.calculate: return .environment
+        case .listFiles,.readFile,.writeFile: return .workspace
+        default: return .interface
+        }
+    }
     public var id: String { rawValue }
 
     public var example: String {
@@ -20,12 +33,19 @@ public enum AIControlTool: String, CaseIterable, Codable, Identifiable {
         case .display: return #"{"action":"display","on":true}"#
         case .openSettings: return #"{"action":"open_settings","page":"storage"}"#
         case .power: return #"{"action":"power"}"#
+        case .currentTime: return #"{"action":"current_time"}"#
+        case .location: return #"{"action":"location"}"#
+        case .calculate: return #"{"action":"calculate","arguments":{"operation":"add","left":"0.1","right":"0.2"}}"#
+        case .listFiles: return #"{"action":"list_files"}"#
+        case .readFile: return #"{"action":"read_file","arguments":{"name":"notes.md"}}"#
+        case .writeFile: return #"{"action":"write_file","arguments":{"name":"notes.md","contents":"Notes"}}"#
         }
     }
 }
 
 public struct AIControlSettings: Codable {
     public var tools: [String: Bool] = [:]
+    public var city: String?
     public var skills: [AISkill] = []
     public var servers: [AIMCPServer] = []
     public init() {}

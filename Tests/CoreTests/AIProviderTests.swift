@@ -110,6 +110,42 @@ final class AIProviderTests: XCTestCase {
         }
     }
 
+    func testLocalCalculatorUsesDecimalArithmetic() throws {
+        let local=AILocalTools(directory:FileManager.default.temporaryDirectory,city:nil)
+        func calculate(_ operation:String,_ left:String,_ right:String) throws -> [String:Any] {
+            let text=try local.run(.calculate,arguments:.object([
+                "operation":.string(operation),"left":.string(left),"right":.string(right)
+            ]))
+            return try XCTUnwrap(JSONSerialization.jsonObject(with:Data(text.utf8)) as? [String:Any])
+        }
+        XCTAssertEqual(try calculate("add","0.1","0.2")["value"] as? String,"0.3")
+        XCTAssertEqual(try calculate("multiply","9999999999999999","9999999999999999")["value"] as? String,
+                       "99999999999999980000000000000001")
+        XCTAssertEqual(try calculate("divide","1","3")["rounded"] as? Bool,true)
+        XCTAssertThrowsError(try calculate("divide","1","0"))
+    }
+
+    func testWorkspacePersistsAcrossToolInstancesAndRejectsEscapes() throws {
+        let path=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString,isDirectory:true)
+        defer { try? FileManager.default.removeItem(at:path) }
+        let writer=AILocalTools(directory:path,city:"Hangzhou")
+        let file:AIJSON = .object(["name":.string("notes.md"),"contents":.string("Durable note")])
+        _=try writer.run(.writeFile,arguments:file)
+        let reader=AILocalTools(directory:path,city:nil)
+        XCTAssertTrue(try reader.run(.listFiles,arguments:nil).contains("notes.md"))
+        XCTAssertTrue(try reader.run(.readFile,arguments:.object(["name":.string("notes.md")])).contains("Durable note"))
+        XCTAssertThrowsError(try reader.run(.writeFile,arguments:file))
+        XCTAssertThrowsError(try reader.run(.readFile,arguments:.object(["name":.string("../notes.md")])))
+        XCTAssertTrue(try writer.run(.location,arguments:nil).contains("Hangzhou"))
+    }
+
+    func testModelRejectsInvalidActionAndUnknownSettingsPage() throws {
+        XCTAssertThrowsError(try AIControlMove.parse("Please wait while I open Chrome."))
+        XCTAssertThrowsError(try AIControlMove.parse(#"{"action":"search","query":"weather"}"#))
+        XCTAssertThrowsError(try AIControlMove.parse(#"{"action":"open_settings","page":"unknown"}"#))
+        XCTAssertEqual(try AIControlMove.parse(AIControlTool.writeFile.example).action,.writeFile)
+    }
+
     func testObservationBudgetPreservesWholeUIElements() throws {
         let title = String(repeating: "a", count: 120)
         let xml = "<hierarchy>" + (1...60).map { "<node text=\"\($0) \(title)\" bounds=\"[0,0][100,100]\"/>" }.joined() + "</hierarchy>"

@@ -18,6 +18,23 @@ extension AIControlTool {
         case .display: return L("远端息屏 / 亮屏","Turn Android display off / on")
         case .openSettings: return L("打开 Android 设置","Open Android Settings")
         case .power: return L("短按远端电源键","Press Android power button")
+        case .currentTime: return L("日期时间","Date and time")
+        case .location: return L("所在城市","City")
+        case .calculate: return L("十进制计算器","Decimal calculator")
+        case .listFiles: return L("列出文件","List files")
+        case .readFile: return L("读取文件","Read files")
+        case .writeFile: return L("写入文件","Write files")
+        }
+    }
+}
+
+private extension AIControlTool.Group {
+    var title: String {
+        switch self {
+        case .interface: return L("界面操作","Interface controls")
+        case .device: return L("设备控制","Device controls")
+        case .environment: return L("环境与计算","Environment and calculation")
+        case .workspace: return L("本地工作区","Local workspace")
         }
     }
 }
@@ -71,6 +88,7 @@ private struct AIToolSettingsView: View {
     @ObservedObject var store: AIProviderStore
     @Environment(\.dismiss) private var dismiss
     @State private var error: String?
+    @State private var city = ""
 
     var body: some View {
         SheetPanel(title: L("内置工具","Built-in tools"), subtitle: "", model: model) {
@@ -78,17 +96,45 @@ private struct AIToolSettingsView: View {
                 Text(L("启用的工具可在 AI 任务中执行。发送投屏帧还需模型开启图像输入。",
                        "AI tasks can run enabled tools. Sending video frames also requires image input for the selected model."))
                     .foregroundStyle(Theme.muted).font(.footnote)
-                ForEach(AIControlTool.allCases) { tool in
-                    Toggle(tool.title, isOn: Binding(get: { store.configuration.control.allows(tool) }, set: { value in
-                        do { try store.updateControl { $0.tools[tool.rawValue] = value }; error = nil }
-                        catch { self.error = aiErrorMessage(error) }
-                    })).accessibilityIdentifier("aiTool." + tool.rawValue)
+                ForEach(AIControlTool.Group.allCases,id:\.self) { group in
+                    VStack(alignment:.leading,spacing:12) {
+                        Text(group.title).font(.headline).foregroundStyle(Theme.accent)
+                        ForEach(AIControlTool.allCases.filter { $0.group == group }) { tool in
+                            Toggle(tool.title, isOn: Binding(get: { store.configuration.control.allows(tool) }, set: { value in
+                                do { try store.updateControl { $0.tools[tool.rawValue] = value }; error = nil }
+                                catch { self.error = aiErrorMessage(error) }
+                            })).accessibilityIdentifier("aiTool." + tool.rawValue)
+                        }
+                        if group == .environment {
+                            Text(L("所在城市由你填写，日期时间取自本机。","Set your city here. Date and time come from this device."))
+                                .font(.footnote).foregroundStyle(Theme.muted)
+                            TextField(L("例如：杭州","For example, Hangzhou"),text:$city)
+                                .padding(10).background(Theme.field).accessibilityIdentifier("aiEnvironmentCity")
+                            Button(L("保存城市","Save city"),action:saveCity).buttonStyle(AppButton())
+                        }
+                        if group == .workspace {
+                            Text(L("每个连接最多 32 份文件，每份最多 4 KB。模型读取的文件内容会发给所选提供商。",
+                                   "Each connection can store up to 32 files of 4 KB each. File contents read by the model go to the selected provider."))
+                                .font(.footnote).foregroundStyle(Theme.muted)
+                        }
+                    }
                 }
                 if let error { Text(error).foregroundStyle(Color.red) }
             }
         } footer: {
             Button(L("完成","Done")) { dismiss() }.buttonStyle(AppButton(primary: true))
         }
+        .onAppear { city=store.configuration.control.city ?? "" }
+    }
+
+    private func saveCity() {
+        let value=city.trimmingCharacters(in:.whitespacesAndNewlines)
+        guard value.count<=80 && !value.contains(where:\.isNewline) else {
+            error=L("城市名称最多 80 个字符。","Use a city name of up to 80 characters.")
+            return
+        }
+        do { try store.updateControl { $0.city=value.isEmpty ? nil : value };error=nil }
+        catch { self.error=aiErrorMessage(error) }
     }
 }
 

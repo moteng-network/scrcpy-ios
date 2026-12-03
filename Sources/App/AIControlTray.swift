@@ -29,6 +29,8 @@ struct AIControlTray: View {
     private let margin: CGFloat = 8
 
     private var compact: Bool { viewport.width < 550 || viewport.height < 550 }
+    private var displayedTurn: AITrayTurn? { turns.first { $0.id == previewTurn } ?? turns.last }
+    private var displayedFailure: AITrayTurn? { displayedTurn.flatMap { $0.phase == .failed ? $0 : nil } }
     @Environment(\.scenePhase) private var scenePhase
     @FocusState private var editing: Bool
     @State private var instruction = ""
@@ -59,7 +61,7 @@ struct AIControlTray: View {
             let bounds = windowRect(in: size)
             let maximumHeight = max(1, size.height - 2 * margin)
             let height = resizeStart != nil || savedHeight > 0 ? bounds.height : nil
-            let historyHeight = max(0, min(280, (height ?? min(maximumHeight, size.height * 0.56)) - 116))
+            let historyHeight = max(0, min(280, (height ?? min(maximumHeight, size.height * 0.56)) - (displayedFailure == nil ? 116 : 166)))
             ZStack(alignment:.topLeading) {
                 VStack(spacing:0) {
                     windowHeader(in:size)
@@ -121,6 +123,19 @@ struct AIControlTray: View {
         VStack(spacing: 7) {
             if access.unlocked {
                 if !turns.isEmpty { history(height:historyHeight) }
+                if let failure = displayedFailure {
+                    HStack(spacing:8) {
+                        Image(systemName:"exclamationmark.circle.fill").accessibilityHidden(true)
+                        Text(failure.outcome).font(.caption.weight(.medium))
+                            .lineLimit(2).frame(maxWidth:.infinity,alignment:.leading)
+                            .accessibilityIdentifier("aiCurrentFailure")
+                        retryButton(failure)
+                    }
+                    .foregroundStyle(Color(red:1,green:0.77,blue:0.72))
+                    .padding(.horizontal,8).padding(.vertical,4).frame(minHeight:36)
+                    .background(Color(red:0.25,green:0.16,blue:0.18),in:RoundedRectangle(cornerRadius:8))
+                    .layoutPriority(1)
+                }
                 if store.configuration.selection == nil {
                     Button(L("配置模型","Configure model")) { providers = true }.buttonStyle(AppButton())
                 } else {
@@ -213,10 +228,12 @@ struct AIControlTray: View {
         let y=barTop ?? CGFloat(savedBarY)*travel
         return Button { presentation = .expanded } label: {
             Image(systemName:"sparkles")
-                .font(.system(size:12,weight:.bold)).foregroundStyle(Color(red:0.76,green:0.95,blue:0.88))
+                .font(.system(size:12,weight:.bold))
+                .foregroundStyle(displayedFailure == nil ? Color(red:0.76,green:0.95,blue:0.88) : Color(red:1,green:0.72,blue:0.66))
                 .frame(width:barSize.width,height:barSize.height)
                 .background(Color(red:0.16,green:0.27,blue:0.29),in:RoundedRectangle(cornerRadius:8))
-        }.buttonStyle(.plain).accessibilityLabel(L("展开 AI 浮层","Expand AI tray"))
+        }.buttonStyle(.plain).accessibilityLabel(displayedFailure == nil
+            ? L("展开 AI 浮层","Expand AI tray") : L("展开 AI 浮层，任务失败","Expand AI tray, task failed"))
             .accessibilityIdentifier("aiTrayExpand")
             .highPriorityGesture(DragGesture(minimumDistance:6,coordinateSpace:.named(traySpace))
                 .onChanged { value in
@@ -288,16 +305,15 @@ struct AIControlTray: View {
                     .onAppear { if let last=turns.last { scroll.scrollTo(last.id,anchor:.bottom) } }
                     .onChange(of:turns.count) { _ in if let last=turns.last { scroll.scrollTo(last.id,anchor:.bottom) } }
                 }
-            } else if let turn=turns.first(where: { $0.id==previewTurn }) ?? turns.last {
+            } else if let turn=displayedTurn {
                 HStack(alignment:.top,spacing:6) {
                     VStack(alignment:.leading,spacing:3) {
                         Text(turn.instruction).font(.caption.weight(.semibold)).lineLimit(1)
-                        if let latest=turn.outcome.isEmpty ? turn.activity.last : turn.outcome {
+                        if turn.phase != .failed, let latest=turn.outcome.isEmpty ? turn.activity.last : turn.outcome {
                             Text(latest).font(.caption).foregroundStyle(Theme.muted).lineLimit(1)
                         }
                     }
                     Spacer(minLength:0)
-                    retryButton(turn)
                 }
                 .padding(.horizontal,4)
             }
@@ -318,10 +334,12 @@ struct AIControlTray: View {
             ForEach(Array(turn.activity.enumerated()),id:\.offset) { _, label in
                 Text(label).font(.caption).foregroundStyle(Theme.muted)
             }
-            if !turn.outcome.isEmpty {
-                Text(turn.outcome).font(.subheadline).textSelection(.enabled)
+            if turn.id != displayedFailure?.id {
+                if !turn.outcome.isEmpty {
+                    Text(turn.outcome).font(.subheadline).textSelection(.enabled)
+                }
+                retryButton(turn)
             }
-            retryButton(turn)
         }
     }
 
@@ -510,6 +528,15 @@ struct AIControlTray: View {
                 catalog += "\n" + #"{"action":"mcp","tool":""# + id + #"","arguments":{}}"# + " " + tool.name + " " + tool.description + " " + tool.schema
             }
         }
+        if enabled.contains(.calculate) {
+            catalog += "\ncalculate operations: add, subtract, multiply, divide. Left and right are decimal strings, each with at most 16 digits."
+        }
+        if enabled.contains(.writeFile) || enabled.contains(.readFile) {
+            catalog += "\nWorkspace names: lowercase letters, digits, underscore or hyphen; extensions txt, md, json, csv. Up to 32 files and 4096 UTF-8 bytes each. Explicit overwrite=true replaces an existing file."
+        }
+        let directory=try FileManager.default.url(for:.applicationSupportDirectory,in:.userDomainMask,appropriateFor:nil,create:true)
+            .appendingPathComponent("AIWorkspace",isDirectory:true).appendingPathComponent(conversationProfile.uuidString,isDirectory:true)
+        let local=AILocalTools(directory:directory,city:settings.city)
         let skillPrompt = skill.map { "\nUser-selected skill \($0.name):\n\($0.instructions)" } ?? ""
         var connections: [UUID: AIMCPClient.Connection] = [:]
         defer { for connection in connections.values { connection.close() } }
@@ -550,7 +577,15 @@ struct AIControlTray: View {
             status=L("正在向模型请求下一步…","Asking the model for the next action…")
             let reply = try await AIModelClient.send(provider: provider, model: choice.model,
                 system: AIControlMove.instructions, text: prompt, jpeg: jpeg)
-            let move = try AIControlMove.parse(reply)
+            let move: AIControlMove
+            do { move = try AIControlMove.parse(reply) }
+            catch AIControlFailure.invalidAction {
+                try check(session)
+                status=L("模型回复格式有误，正在重试这一步…","Retrying this step after an invalid model reply…")
+                let repaired = try await AIModelClient.send(provider:provider,model:choice.model,
+                    system:AIControlMove.instructions + AIControlMove.repairInstruction,text:prompt,jpeg:jpeg)
+                move = try AIControlMove.parse(repaired)
+            }
             try check(session)
             if [.tap,.point,.swipe].contains(move.action) && (width != model.videoWidth || height != model.videoHeight) {
                 progress.step += 1
@@ -628,6 +663,13 @@ struct AIControlTray: View {
                     try check(session)
                     activity=L("设置页面无法打开","Settings page unavailable")
                     progress.toolResult="This Android build could not open that Settings page directly. Use a different route."
+                }
+            case .currentTime,.location,.calculate,.listFiles,.readFile,.writeFile:
+                guard let tool=AIControlTool(rawValue:move.action.rawValue) else { throw AIControlFailure.invalidAction }
+                do { progress.toolResult=try local.run(tool,arguments:move.arguments) }
+                catch {
+                    activity=L("本机工具执行失败","Local tool failed")
+                    progress.toolResult=(error as? AILocalTools.Failure)?.rawValue ?? "Could not access the requested workspace file."
                 }
             case .vibrate:
                 guard let duration = move.durationMs else { throw AIControlFailure.unreadable }
@@ -711,6 +753,12 @@ struct AIControlTray: View {
         case .rotate: return move.direction=="right" ? L("向右旋转","Rotate right") : L("向左旋转","Rotate left")
         case .display: return move.on==true ? L("发送亮屏指令","Send a wake-screen command") : L("发送息屏指令","Send a screen-off command")
         case .power: return L("短按远端电源键","Press the remote power button")
+        case .currentTime: return L("读取当前日期时间","Read current date and time")
+        case .location: return L("读取所在城市","Read configured city")
+        case .calculate: return L("计算数值","Calculate a value")
+        case .listFiles: return L("列出工作区文件","List workspace files")
+        case .readFile: return L("读取工作区文件","Read a workspace file")
+        case .writeFile: return L("写入工作区文件","Write a workspace file")
         case .openSettings: return move.page=="storage" ? L("打开存储设置","Open Storage settings") : L("打开系统设置","Open system settings")
         case .vibrate: return L("请求远端震动","Request remote vibration")
         case .image: return L("读取投屏画面","Read a video frame")

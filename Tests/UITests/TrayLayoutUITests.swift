@@ -256,6 +256,32 @@ final class TrayLayoutUITests: XCTestCase {
         XCTAssertLessThanOrEqual(handle.frame.maxY,app.frame.maxY)
         snapshot("tray-landscape")
     }
+    func testAITrayKeepsLatestFailureVisibleAboveComposer() {
+        let app=XCUIApplication()
+        app.launchArguments=["--ui-test-mirror","--ui-test-reset","--ui-test-ai-failure","-AppleLanguages","(en)","-AppleLocale","en_US"]
+        app.launchEnvironment["SCRCPY_AI_TEST_STORE"]=UUID().uuidString
+        app.launch()
+        let runtime=app.buttons["runtimeSettings"]
+        XCTAssertTrue(runtime.waitForExistence(timeout:15))
+        runtime.tap()
+        let ai=app.buttons["aiControl"]
+        XCTAssertTrue(ai.waitForExistence(timeout:5))
+        if !ai.isHittable { app.swipeUp() }
+        ai.tap()
+        let history=app.buttons["aiHistory"]
+        XCTAssertTrue(history.waitForExistence(timeout:8))
+        let failure=app.staticTexts["aiCurrentFailure"]
+        let send=app.buttons["aiTaskStart"]
+        XCTAssertEqual(failure.label,"The model did not return a valid action.")
+        XCTAssertLessThanOrEqual(failure.frame.maxY,send.frame.minY)
+        history.tap()
+        let toolList=app.scrollViews.firstMatch
+        if toolList.exists { toolList.swipeDown() }
+        XCTAssertTrue(failure.isHittable)
+        XCTAssertTrue(app.buttons["aiTaskRetry"].exists)
+        XCTAssertLessThanOrEqual(failure.frame.maxY,send.frame.minY)
+    }
+
     func testAITrayMoveResizePinAndEdgeHandle() {
         let app = launch(mirror:true)
         let runtime = app.buttons["runtimeSettings"]

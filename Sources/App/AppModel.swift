@@ -89,6 +89,17 @@ private final class ProfileStore {
         if CommandLine.arguments.contains("--ui-test-mirror") {
             active = true; ready = true; status = "Preview"; profile.forwardAudio = false
             profile.viewOnly = CommandLine.arguments.contains("--ui-test-view-only")
+            if CommandLine.arguments.contains("--ui-test-ai-failure"), env["SCRCPY_AI_TEST_STORE"] != nil {
+                var provider=AIProvider()
+                provider.name="UI test";provider.baseURL="https://example.invalid"
+                provider.models=[AIProviderModel(name:"fixture")]
+                try? aiProviders.save(provider)
+                var turn=AITrayTurn(instruction:"Search for tomorrow's weather",skillID:nil)
+                turn.phase = .failed
+                turn.activity=(1...16).map { "Clicked item \($0)" }
+                turn.outcome="The model did not return a valid action."
+                try? AITrayHistory.save([turn],profile:profile.id)
+            }
         }
         if CommandLine.arguments.contains("--autoconnect") { DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.connect() } }
         #endif
