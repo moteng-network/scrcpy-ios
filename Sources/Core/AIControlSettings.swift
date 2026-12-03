@@ -3,6 +3,7 @@ import Foundation
 public enum AIControlTool: String, CaseIterable, Codable, Identifiable {
     case tap, point, swipe, back, home, text, image, key, rotate, vibrate, display, power
     case openSettings = "open_settings"
+    case searchWeb = "search_web"
     case currentTime = "current_time", location, calculate
     case listFiles = "list_files", readFile = "read_file", writeFile = "write_file"
 
@@ -31,6 +32,7 @@ public enum AIControlTool: String, CaseIterable, Codable, Identifiable {
         case .rotate: return #"{"action":"rotate","direction":"left"}"#
         case .vibrate: return #"{"action":"vibrate","durationMs":200}"#
         case .display: return #"{"action":"display","on":true}"#
+        case .searchWeb: return #"{"action":"search_web","arguments":{"engine":"baidu","query":"明天天气"}}"#
         case .openSettings: return #"{"action":"open_settings","page":"storage"}"#
         case .power: return #"{"action":"power"}"#
         case .currentTime: return #"{"action":"current_time"}"#
@@ -46,6 +48,15 @@ public enum AIControlTool: String, CaseIterable, Codable, Identifiable {
 public struct AIControlSettings: Codable {
     public var tools: [String: Bool] = [:]
     public var city: String?
+    public var diagnosticsEnabled: Bool?
+    public var stepLimit: Int?
+    public static let defaultStepLimit=20
+    public static let maximumStepLimit=200
+    public var effectiveStepLimit: Int { Self.validStepLimit(stepLimit) ?? Self.defaultStepLimit }
+    public static func validStepLimit(_ value: Int?) -> Int? {
+        guard let value,(1...maximumStepLimit).contains(value) else { return nil }
+        return value
+    }
     public var skills: [AISkill] = []
     public var servers: [AIMCPServer] = []
     public init() {}

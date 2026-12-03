@@ -38,13 +38,23 @@ struct AIControlTray: View {
     @State private var running: Task<Void, Never>?
     @State private var activeTurn: UUID?
     @State private var previewTurn: UUID?
-    @State private var turns: [AITrayTurn] = []
+    @State private var book = AITrayBook()
+    @State private var managingConversations = false
+    @State private var editingLimit = false
+    @State private var showingDiagnostics = false
+    @State private var startedAt: Date?
+    private var turns: [AITrayTurn] {
+        get { book.active.turns }
+        nonmutating set { book.conversations[book.index].turns=newValue }
+    }
+    private var stepLimit: Int {
+        AIControlSettings.validStepLimit(book.active.stepLimit) ?? store.configuration.control.effectiveStepLimit
+    }
     @State private var historyExpanded = false
     @State private var observing = false
     @State private var voiceMode = false
     @State private var purchasing = false
     @State private var providers = false
-    @State private var confirmClear = false
     @State private var selectedSkill: UUID?
     @State private var approval: MCPApproval?
     @State private var showingApproval = false
@@ -61,12 +71,12 @@ struct AIControlTray: View {
             let bounds = windowRect(in: size)
             let maximumHeight = max(1, size.height - 2 * margin)
             let height = resizeStart != nil || savedHeight > 0 ? bounds.height : nil
-            let historyHeight = max(0, min(280, (height ?? min(maximumHeight, size.height * 0.56)) - (displayedFailure == nil ? 116 : 166)))
+            let reserved: CGFloat = displayedFailure == nil ? 125 : 179
+            let historyHeight = max(0, (height ?? min(390,maximumHeight*0.65)) - reserved)
             ZStack(alignment:.topLeading) {
                 VStack(spacing:0) {
                     windowHeader(in:size)
-                    contents(historyHeight:historyHeight)
-                    if height != nil { Spacer(minLength:0) }
+                    contents(historyHeight:historyHeight,fixedHeight:height != nil)
                 }
                 .padding(.horizontal,8).padding(.bottom,16)
                 .frame(width:bounds.width,height:height,alignment:.top)
@@ -85,7 +95,7 @@ struct AIControlTray: View {
             }
             .frame(width:size.width,height:size.height,alignment:.topLeading)
             .background(TrayOutsideTap(
-                enabled:presentation == .expanded && !pinned && !providers && !confirmClear && !showingApproval,
+                enabled:presentation == .expanded && !pinned && !providers && !managingConversations && !editingLimit && !showingDiagnostics && !showingApproval,
                 excluded:[bounds.offsetBy(dx:geometry.frame(in:.global).minX,dy:geometry.frame(in:.global).minY),shortcutRect],
                 onTouchDown:true
             ) { presentation = .collapsed }.allowsHitTesting(false))
@@ -95,7 +105,7 @@ struct AIControlTray: View {
         .coordinateSpace(name:traySpace)
         .transaction { $0.disablesAnimations=true }
         .task {
-            turns = AITrayHistory.load(profile: conversationProfile)
+            book = AITrayHistory.load(profile: conversationProfile)
             await access.refresh()
             if !access.unlocked {
                 do {
@@ -107,8 +117,26 @@ struct AIControlTray: View {
         .sheet(isPresented: $providers) {
             AIControlSettingsView(model: model, store: store).presentationDetents([.large])
         }
-        .confirmationDialog(L("清除 AI 会话历史？","Clear AI conversation history?"), isPresented:$confirmClear) {
-            Button(L("清除","Clear"), role:.destructive) { turns.removeAll(); persist() }
+        .sheet(isPresented:$managingConversations) {
+            AIConversationPicker(model:model,conversations:book.conversations,selected:book.active.id,
+                select:{ id in book.selectedID=id;changedConversation() },
+                create:{ book.create();changedConversation() },
+                delete:{ id in
+                    let selected=book.active.id==id
+                    book.delete(id);AITrayHistory.deleteTrace(profile:conversationProfile,session:id)
+                    if selected { changedConversation() } else { persist() }
+                }).presentationDetents([.large])
+        }
+        .sheet(isPresented:$editingLimit) {
+            AIStepLimitEditor(model:model,title:L("会话步数上限","Conversation step limit"),
+                initial:book.active.stepLimit,defaultValue:store.configuration.control.effectiveStepLimit) { value in
+                    book.conversations[book.index].stepLimit=value
+                    persist()
+                }.presentationDetents([.medium])
+        }
+        .sheet(isPresented:$showingDiagnostics) {
+            AIConversationDiagnostics(model:model,entries:AITrayHistory.traces(profile:conversationProfile,session:book.active.id))
+                .presentationDetents([.large])
         }
         .alert(L("允许 MCP 调用？","Allow MCP call?"), isPresented: $showingApproval, presenting: approval) { _ in
             Button(L("允许一次","Allow once")) { resolveApproval(true) }
@@ -119,10 +147,11 @@ struct AIControlTray: View {
         .onChange(of: scenePhase) { if $0 == .background { stop(); voice.cancel(); voiceMode=false } }
     }
 
-    private func contents(historyHeight: CGFloat) -> some View {
-        VStack(spacing: 7) {
+    private func contents(historyHeight: CGFloat,fixedHeight:Bool) -> some View {
+        VStack(spacing:7) {
             if access.unlocked {
                 if !turns.isEmpty { history(height:historyHeight) }
+                if fixedHeight { Spacer(minLength:0) }
                 if let failure = displayedFailure {
                     HStack(spacing:8) {
                         Image(systemName:"exclamationmark.circle.fill").accessibilityHidden(true)
@@ -136,29 +165,36 @@ struct AIControlTray: View {
                     .background(Color(red:0.25,green:0.16,blue:0.18),in:RoundedRectangle(cornerRadius:8))
                     .layoutPriority(1)
                 }
-                if store.configuration.selection == nil {
-                    Button(L("配置模型","Configure model")) { providers = true }.buttonStyle(AppButton())
-                } else {
-                    composer
-                }
                 if voiceMode { voiceControls }
                 if (editing || voiceMode), let choice=store.configuration.selection,
                    let provider=store.configuration.provider(for:choice) {
-                    HStack(spacing:6) {
-                        Text(L("任务和界面内容将发送给 ","The task and screen content are sent to ") + provider.name)
-                            .font(.caption2).foregroundStyle(Theme.muted)
-                        Spacer(minLength:0)
-                    }
+                    Text(L("任务和界面内容将发送给 ","The task and screen content are sent to ") + provider.name)
+                        .font(.caption2).foregroundStyle(Theme.muted).frame(maxWidth:.infinity,alignment:.leading)
                 }
+                if !status.isEmpty { statusLine }
+                if store.configuration.selection == nil {
+                    Button(L("配置模型","Configure model")) { providers = true }.buttonStyle(AppButton())
+                } else { composer.layoutPriority(2) }
             } else {
                 paywall
-            }
-            if !status.isEmpty {
-                Text(status).font(.caption).lineLimit(historyExpanded ? 3 : 2)
-                    .foregroundStyle(Theme.muted).frame(maxWidth:.infinity,alignment:.leading)
-                    .accessibilityIdentifier("aiTaskStatus")
+                if !status.isEmpty { statusLine }
             }
         }
+    }
+
+    private var statusLine: some View {
+        Text(status).font(.caption).lineLimit(2).foregroundStyle(Theme.muted)
+            .frame(maxWidth:.infinity,alignment:.leading).accessibilityIdentifier("aiTaskStatus")
+    }
+
+    private func changedConversation() {
+        previewTurn=nil
+        status=""
+        instruction=""
+        voice.cancel()
+        voiceMode=false
+        historyExpanded = !compact
+        persist()
     }
 
     private func windowRect(in size: CGSize, moving: CGSize? = nil) -> CGRect {
@@ -166,7 +202,8 @@ struct AIControlTray: View {
         let width = min(maxWidth, max(220,resizeStart.map { $0.width + resizeDelta.width } ?? (savedWidth > 0 ? savedWidth : 560)))
         let baseHeight = savedHeight > 0 ? CGFloat(savedHeight) : measuredHeight
         let requestedHeight = resizeStart.map { $0.height + resizeDelta.height } ?? baseHeight
-        let height = min(maxHeight,resizeStart != nil || savedHeight > 0 ? max(access.unlocked ? 156 : 216,requestedHeight) : requestedHeight)
+        let minimum: CGFloat = !access.unlocked ? 216 : turns.isEmpty ? 156 : displayedFailure == nil ? 186 : 222
+        let height = min(maxHeight,resizeStart != nil || savedHeight > 0 ? max(minimum,requestedHeight) : requestedHeight)
         let travelX=max(0,maxWidth-width), travelY=max(0,maxHeight-height)
         let delta=moving ?? moveDelta
         let x=(resizeStart?.minX ?? (margin+CGFloat(savedX)*travelX))+delta.width
@@ -194,6 +231,11 @@ struct AIControlTray: View {
             .accessibilityElement(children:.ignore)
             .accessibilityLabel(L("移动 AI 浮层","Move AI tray"))
             .accessibilityIdentifier("aiTrayDrag")
+            if access.unlocked {
+                icon("bubble.left.and.bubble.right",L("会话","Conversations"),id:"aiConversations") {
+                    editing=false;managingConversations=true
+                }.disabled(running != nil)
+            }
             options
             Button { pinned.toggle() } label: {
                 Image(systemName:pinned ? "pin.fill" : "pin")
@@ -205,9 +247,13 @@ struct AIControlTray: View {
     }
 
     private func resizeGrip(in size: CGSize) -> some View {
-        Image(systemName:"arrow.up.left.and.arrow.down.right")
-            .font(.system(size:10,weight:.semibold)).foregroundStyle(Theme.muted)
-            .frame(width:32,height:26,alignment:.bottomTrailing).padding([.bottom,.trailing],4)
+        Path { edge in
+            edge.move(to:CGPoint(x:6,y:24))
+            edge.addLine(to:CGPoint(x:17,y:24))
+            edge.addQuadCurve(to:CGPoint(x:24,y:17),control:CGPoint(x:24,y:24))
+            edge.addLine(to:CGPoint(x:24,y:6))
+        }.stroke(Theme.muted,style:StrokeStyle(lineWidth:2,lineCap:.round))
+            .frame(width:27,height:27)
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance:3,coordinateSpace:.named(traySpace))
                 .onChanged { value in
@@ -312,6 +358,7 @@ struct AIControlTray: View {
                         if turn.phase != .failed, let latest=turn.outcome.isEmpty ? turn.activity.last : turn.outcome {
                             Text(latest).font(.caption).foregroundStyle(Theme.muted).lineLimit(1)
                         }
+                        if turn.phase != .running {messageMetrics(turn).lineLimit(2)}
                     }
                     Spacer(minLength:0)
                 }
@@ -323,16 +370,23 @@ struct AIControlTray: View {
     private var options: some View {
         Menu { settingsActions } label: {
             Image(systemName:"ellipsis").frame(width:32,height:30)
-        }.accessibilityLabel(L("AI 选项","AI options"))
+        }.accessibilityLabel(L("AI 选项","AI options")).accessibilityIdentifier("aiTrayOptions")
     }
 
     private func historyRow(_ turn: AITrayTurn) -> some View {
         VStack(alignment:.leading,spacing:5) {
-            Text(turn.instruction).font(.subheadline).textSelection(.enabled)
-                .padding(8).background(Theme.accent.opacity(0.14),in:RoundedRectangle(cornerRadius:8))
-                .frame(maxWidth:.infinity,alignment:.trailing)
-            ForEach(Array(turn.activity.enumerated()),id:\.offset) { _, label in
-                Text(label).font(.caption).foregroundStyle(Theme.muted)
+            VStack(alignment:.trailing,spacing:3) {
+                Text(turn.instruction).font(.subheadline).textSelection(.enabled)
+                    .padding(8).background(Theme.accent.opacity(0.14),in:RoundedRectangle(cornerRadius:8))
+                Text(turn.sentAt.map { $0.formatted(date:.abbreviated,time:.shortened) } ?? "—")
+                    .font(.caption2).foregroundStyle(Theme.muted)
+            }.frame(maxWidth:.infinity,alignment:.trailing)
+            if !turn.activity.isEmpty {
+                DisclosureGroup(L("执行记录","Actions")) {
+                    VStack(alignment:.leading,spacing:3) {
+                        ForEach(Array(turn.activity.enumerated()),id:\.offset) { _, label in Text(label) }
+                    }
+                }.font(.caption).foregroundStyle(Theme.muted)
             }
             if turn.id != displayedFailure?.id {
                 if !turn.outcome.isEmpty {
@@ -340,14 +394,28 @@ struct AIControlTray: View {
                 }
                 retryButton(turn)
             }
+            if turn.phase != .running { messageMetrics(turn) }
         }
+    }
+
+    private func messageMetrics(_ turn:AITrayTurn) -> some View {
+        let time=turn.finishedAt.map { $0.formatted(date:.abbreviated,time:.shortened) } ?? "—"
+        let duration=turn.elapsed.map { $0.formatted(.number.precision(.fractionLength(1)))+" s" } ?? "—"
+        let counts=[turn.usage?.input,turn.usage?.cached,turn.usage?.output].map { $0.map { $0.formatted() } ?? "—" }
+        let partial=turn.usageIncomplete==true && turn.usage != AIModelUsage() ? L(" · 部分"," · partial") : ""
+        return Text(time+" · "+duration+" · "+L("输入 / 缓存 / 输出 ","Input / cached / output ")+counts.joined(separator:" / ")+partial)
+            .font(.caption2).foregroundStyle(Theme.muted).accessibilityIdentifier("aiMessageMetrics")
     }
 
     @ViewBuilder private func retryButton(_ turn: AITrayTurn) -> some View {
         if turn.phase == .failed {
-            Button { send(retrying:turn.id) } label: {
-                Label(L("重试","Retry"),systemImage:"arrow.clockwise").font(.caption.weight(.semibold))
-            }.buttonStyle(.plain).disabled(!canSend).accessibilityIdentifier("aiTaskRetry")
+            let needsLimit=turn.progress.step>stepLimit
+            Button {
+                if needsLimit {editingLimit=true} else {send(retrying:turn.id)}
+            } label: {
+                Label(needsLimit ? L("调整步数","Adjust limit") : L("重试","Retry"),
+                      systemImage:needsLimit ? "slider.horizontal.3" : "arrow.clockwise").font(.caption.weight(.semibold))
+            }.buttonStyle(.plain).disabled(needsLimit ? running != nil : !canSend).accessibilityIdentifier("aiTaskRetry")
         }
     }
 
@@ -387,9 +455,8 @@ struct AIControlTray: View {
                 ForEach(skills) { skill in Button(skill.name) { selectedSkill=skill.id } }
             }.disabled(running != nil)
         }
-        if !turns.isEmpty {
-            Button(L("清除历史","Clear history"),role:.destructive) { confirmClear=true }.disabled(running != nil)
-        }
+        Button(L("会话步数上限","Conversation step limit")) { editingLimit=true }.disabled(running != nil)
+        Button(L("查看诊断明细","View diagnostics")) { showingDiagnostics=true }.disabled(running != nil)
         Button(L("收起浮层","Collapse tray")) { presentation = .collapsed }
         Button(L("关闭浮层","Close tray")) { presentation = .closed }
     }
@@ -424,7 +491,8 @@ struct AIControlTray: View {
     }
 
     private func persist() {
-        do { try AITrayHistory.save(turns,profile:conversationProfile) }
+        book.conversations[book.index].updatedAt=Date()
+        do { try AITrayHistory.save(book,profile:conversationProfile) }
         catch { status=L("会话历史无法保存到本机。","Could not save conversation history on this device.") }
     }
 
@@ -449,7 +517,7 @@ struct AIControlTray: View {
         resolveApproval(false)
         if let id=activeTurn {
             activeTurn=nil
-            update(id) { $0.phase = .stopped; $0.outcome=L("任务已停止。","Task stopped.") }
+            endTurn(id,phase:.stopped,text:L("任务已停止。","Task stopped."))
             status=""
         }
     }
@@ -466,16 +534,16 @@ struct AIControlTray: View {
         let turn:AITrayTurn
         if let retrying {
             guard let failure=turns.first(where:{$0.id==retrying && $0.phase == .failed}) else { return }
+            if failure.progress.step>stepLimit {editingLimit=true;return}
             turn=failure
-            update(turn.id) { $0.phase = .running; $0.outcome="" }
+            update(turn.id) { $0.phase = .running; $0.outcome="";$0.limited=nil;$0.finishedAt=nil }
         } else {
             let text=instruction.trimmingCharacters(in:.whitespacesAndNewlines)
             guard !text.isEmpty, text.utf8.count <= 8192 else {
                 status=L("任务文字最多 8 KB。","Task text must not exceed 8 KB.");return
             }
-            turn=AITrayTurn(instruction:text,skillID:selectedSkill)
+            turn=AITrayTurn(instruction:text,skillID:selectedSkill,sentAt:Date())
             turns.append(turn)
-            if turns.count>32 { turns.removeFirst(turns.count-32) }
             instruction=""
             persist()
         }
@@ -483,31 +551,45 @@ struct AIControlTray: View {
         if compact { historyExpanded=false }
         else if turns.count==1 && retrying==nil { historyExpanded=true }
         activeTurn=turn.id
+        startedAt=Date()
         previewTurn=turn.id
         let configuration=store.configuration.control
+        let limit=stepLimit
+        let sessionID=book.active.id
         let skill=configuration.skills.first { $0.id==turn.skillID && $0.enabled }
         let conversation=AITrayHistory.recentContext(turns,excluding:turn.id)
         running=Task {
             defer { running=nil }
             do {
-                let text=try await run(turn,using:choice,provider:provider,session:session,settings:configuration,skill:skill,conversation:conversation)
+                let text=try await run(turn,using:choice,provider:provider,session:session,settings:configuration,skill:skill,conversation:conversation,limit:limit,sessionID:sessionID)
                 finish(turn.id,phase:.completed,text:text)
             } catch is CancellationError {
                 finish(turn.id,phase:.stopped,text:L("任务已停止。","Task stopped."))
+            } catch AIControlFailure.tooManySteps {
+                finish(turn.id,phase:.failed,text:L("已用完本次任务的 \(limit) 步。提高上限后可继续。","This task used its \(limit)-step limit. Raise it to continue."),limited:true)
             } catch {
                 finish(turn.id,phase:.failed,text:taskError(error))
             }
         }
     }
 
-    @MainActor private func finish(_ id:UUID,phase:AITrayTurn.Phase,text:String) {
+    @MainActor private func finish(_ id:UUID,phase:AITrayTurn.Phase,text:String,limited:Bool=false) {
         guard activeTurn==id else { return }
         activeTurn=nil;status=""
-        update(id) { $0.phase=phase;$0.outcome=text }
+        endTurn(id,phase:phase,text:text,limited:limited)
+    }
+
+    @MainActor private func endTurn(_ id:UUID,phase:AITrayTurn.Phase,text:String,limited:Bool=false) {
+        let now=Date(), elapsed=startedAt.map { max(0,now.timeIntervalSince($0)) } ?? 0
+        startedAt=nil
+        update(id) {
+            $0.phase=phase;$0.outcome=text;$0.finishedAt=now;$0.limited=limited
+            $0.elapsed=($0.elapsed ?? 0)+elapsed
+        }
     }
 
     @MainActor private func run(_ turn: AITrayTurn, using choice: AIModelChoice, provider: AIProvider, session: ScrcpySession,
-                                settings: AIControlSettings, skill: AISkill?, conversation: String) async throws -> String {
+                                settings: AIControlSettings, skill: AISkill?, conversation: String, limit:Int, sessionID:UUID) async throws -> String {
         guard let modelOptions = provider.model(named: choice.model) else { throw AIProviderError.model }
         let imageAllowed = modelOptions.acceptsImages && settings.allows(.image)
         let enabled = AIControlTool.allCases.filter { settings.allows($0) && ($0 != .image && $0 != .point || imageAllowed) }
@@ -517,6 +599,7 @@ struct AIControlTray: View {
         if enabled.contains(.vibrate) { catalog += "\nvibrate durationMs must be 50–500." }
         if enabled.contains(.display) { catalog += "\ndisplay on=true wakes Android; on=false turns off only the physical display." }
         if enabled.contains(.power) { catalog += "\npower briefly presses Android's power button and toggles sleep." }
+        if enabled.contains(.searchWeb) { catalog += "\nsearch_web opens results in Android's browser. engine: baidu, google, or bing. query: search terms." }
         if enabled.contains(.openSettings) { catalog += "\nopen_settings page is main or storage. It opens Android system settings directly." }
         var tools: [String: (AIMCPServer, AIMCPTool)] = [:]
         var index = 1
@@ -542,7 +625,7 @@ struct AIControlTray: View {
         defer { for connection in connections.values { connection.close() } }
         var progress = turn.progress
         var navigationAttempts: [String:Int] = [:]
-        while progress.step <= 20 {
+        while progress.step <= limit {
             try check(session)
             status = L("正在读取远端界面…","Reading the Android screen…")
             let width = model.videoWidth, height = model.videoHeight
@@ -575,16 +658,15 @@ struct AIControlTray: View {
                                                         model: modelOptions, sendsImage: jpeg != nil)
             let prompt = prefix + screen
             status=L("正在向模型请求下一步…","Asking the model for the next action…")
-            let reply = try await AIModelClient.send(provider: provider, model: choice.model,
-                system: AIControlMove.instructions, text: prompt, jpeg: jpeg)
             let move: AIControlMove
-            do { move = try AIControlMove.parse(reply) }
-            catch AIControlFailure.invalidAction {
+            do {
+                move=try await requestMove(provider:provider,modelName:choice.model,prompt:prompt,jpeg:jpeg,
+                    turn:turn.id,sessionID:sessionID,step:progress.step,attempt:1,diagnostics:settings.diagnosticsEnabled==true)
+            } catch AIControlFailure.invalidAction {
                 try check(session)
                 status=L("模型回复格式有误，正在重试这一步…","Retrying this step after an invalid model reply…")
-                let repaired = try await AIModelClient.send(provider:provider,model:choice.model,
-                    system:AIControlMove.instructions + AIControlMove.repairInstruction,text:prompt,jpeg:jpeg)
-                move = try AIControlMove.parse(repaired)
+                move=try await requestMove(provider:provider,modelName:choice.model,prompt:prompt,jpeg:jpeg,
+                    turn:turn.id,sessionID:sessionID,step:progress.step,attempt:2,diagnostics:settings.diagnosticsEnabled==true)
             }
             try check(session)
             if [.tap,.point,.swipe].contains(move.action) && (width != model.videoWidth || height != model.videoHeight) {
@@ -656,6 +738,15 @@ struct AIControlTray: View {
             case .power:
                 model.pressRemotePowerKey()
                 progress.toolResult = "One power-key press sent. Check wakefulness before any next action."
+            case .searchWeb:
+                guard case .object(let args)=move.arguments,case .string(let engine)=args["engine"],
+                      case .string(let query)=args["query"] else { throw AIControlFailure.invalidAction }
+                do { try await Task.detached { try session.searchWeb(engine:engine,query:query) }.value }
+                catch {
+                    try check(session)
+                    activity=L("打开搜索结果失败","Could not open search results")
+                    progress.toolResult="Android could not open the requested search results. Use a different route."
+                }
             case .openSettings:
                 guard let page=move.page,["main","storage"].contains(page) else { throw AIControlFailure.invalidAction }
                 do { try await Task.detached { try session.openControlSettings(storage:page=="storage") }.value }
@@ -731,6 +822,43 @@ struct AIControlTray: View {
         throw AIControlFailure.tooManySteps
     }
 
+    @MainActor private func requestMove(provider:AIProvider,modelName:String,prompt:String,jpeg:Data?,
+        turn:UUID,sessionID:UUID,step:Int,attempt:Int,diagnostics:Bool) async throws -> AIControlMove {
+        let system=AIControlMove.instructions+(attempt==1 ? "" : AIControlMove.repairInstruction)
+        let started=Date()
+        var reply: AIModelReply?
+        var result: String?
+        defer {
+            if diagnostics {
+                let record=AITrayHistory.Trace(turn:turn,time:started,step:step,attempt:attempt,model:modelName,
+                    system:AITrayHistory.traceText(system,limit:8_000),prompt:AITrayHistory.traceText(prompt,limit:12_000),
+                    image:jpeg != nil,elapsed:Date().timeIntervalSince(started),reply:AITrayHistory.traceText(reply?.text ?? "",limit:12_000),
+                    reason:reply?.finishReason,usage:reply?.usage,result:result)
+                do { try AITrayHistory.record(record,profile:conversationProfile,session:sessionID) }
+                catch { status=L("诊断明细无法保存。","Could not save AI diagnostics.") }
+            }
+        }
+        do {
+            let response=try await AIModelClient.request(provider:provider,model:modelName,system:system,text:prompt,jpeg:jpeg)
+            reply=response
+            if activeTurn==turn {
+                update(turn) {
+                    var totals=$0.usage ?? AIModelUsage()
+                    totals.add(response.usage);$0.usage=totals
+                    if !response.usage.isComplete { $0.usageIncomplete=true }
+                }
+            }
+            do { return try AIControlMove.parse(response.text) }
+            catch AIControlFailure.invalidAction {
+                if response.finishReason == "length" || response.finishReason == "max_tokens" { throw AIControlFailure.truncatedReply }
+                throw AIControlFailure.invalidAction
+            }
+        } catch {
+            result=taskError(error)
+            throw error
+        }
+    }
+
     private func describe(_ move:AIControlMove,nodes:[AIControlNode],tools:[String:(AIMCPServer,AIMCPTool)]) -> String? {
         switch move.action {
         case .tap:
@@ -759,6 +887,7 @@ struct AIControlTray: View {
         case .listFiles: return L("列出工作区文件","List workspace files")
         case .readFile: return L("读取工作区文件","Read a workspace file")
         case .writeFile: return L("写入工作区文件","Write a workspace file")
+        case .searchWeb: return L("打开网页搜索结果","Open web search results")
         case .openSettings: return move.page=="storage" ? L("打开存储设置","Open Storage settings") : L("打开系统设置","Open system settings")
         case .vibrate: return L("请求远端震动","Request remote vibration")
         case .image: return L("读取投屏画面","Read a video frame")
@@ -804,6 +933,8 @@ struct AIControlTray: View {
         case .disconnected: return L("远控已断开，任务停止。","The remote session ended. Task stopped.")
         case .unreadable: return L("当前界面无法完成这个动作。","The current screen could not be used for this action.")
         case .invalidAction: return L("模型没有返回有效的操作。","The model did not return a valid action.")
+        case .truncatedReply: return L("模型回复因输出上限被截断，请检查模型的输出上限后重试。",
+                                       "The output limit truncated the reply. Check the model's output limit and retry.")
         case .stalled: return L("界面没有变化，已停止重复操作。","The screen did not change. Repeated actions were stopped.")
         case .imageUnavailable: return L("界面信息不足，当前模型或连接无法提供图像。","More screen detail is needed, but image input is unavailable.")
         case .tooManySteps: return L("已达到单次任务的步数上限。","The task reached its step limit.")

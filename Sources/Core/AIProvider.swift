@@ -181,6 +181,33 @@ public enum AIProviderError: Error {
     case configuration, model, context, address, credentials, response, status(Int)
 }
 
+public struct AIModelUsage: Codable, Equatable {
+    public var input: Int?
+    public var cached: Int?
+    public var output: Int?
+
+    public init(input: Int? = nil, cached: Int? = nil, output: Int? = nil) {
+        self.input=input;self.cached=cached;self.output=output
+    }
+
+    public mutating func add(_ other: Self) {
+        func sum(_ a: Int?, _ b: Int?) -> Int? {
+            guard let b else { return a }
+            let (total, overflow)=(a ?? 0).addingReportingOverflow(b)
+            return overflow ? .max : total
+        }
+        input=sum(input,other.input);cached=sum(cached,other.cached);output=sum(output,other.output)
+    }
+
+    public var isComplete: Bool { input != nil && cached != nil && output != nil }
+}
+
+public struct AIModelReply {
+    public let text: String
+    public let finishReason: String?
+    public let usage: AIModelUsage
+}
+
 public enum AIProviderRequest {
     public static func make(provider: AIProvider, model: String, system: String, text: String, jpeg: Data? = nil) throws -> URLRequest {
         guard let options = provider.model(named: model) else { throw AIProviderError.configuration }
@@ -224,19 +251,42 @@ public enum AIProviderRequest {
     }
 
     public static func text(_ data: Data, protocol kind: AIProviderProtocol) throws -> String {
-        guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw AIProviderError.response }
-        let text: String?
-        switch kind {
-        case .openAI:
-            let choice = (object["choices"] as? [[String: Any]])?.first
-            text = (choice?["message"] as? [String: Any])?["content"] as? String
-        case .anthropic:
-            text = (object["content"] as? [[String: Any]])?
-                .filter { $0["type"] as? String == "text" }.compactMap { $0["text"] as? String }.joined()
-        }
-        guard let text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw AIProviderError.response }
+        let text=try reply(data,protocol:kind).text
+        guard !text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else { throw AIProviderError.response }
         return text
     }
+
+    public static func reply(_ data: Data, protocol kind: AIProviderProtocol) throws -> AIModelReply {
+        guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw AIProviderError.response }
+        let usage=object["usage"] as? [String:Any] ?? [:]
+        func count(_ value:Any?) -> Int? {
+            guard let n=value as? Int,n>=0 else {return nil}
+            return n
+        }
+        let text: String?
+        let reason: String?
+        let tokens: AIModelUsage
+        switch kind {
+        case .openAI:
+            let choice=(object["choices"] as? [[String:Any]])?.first
+            text=(choice?["message"] as? [String:Any])?["content"] as? String
+            reason=choice?["finish_reason"] as? String
+            let total=count(usage["prompt_tokens"])
+            let cache=count((usage["prompt_tokens_details"] as? [String:Any])?["cached_tokens"])
+            tokens=AIModelUsage(input:total.map { max(0,$0-(cache ?? 0)) },cached:cache,output:count(usage["completion_tokens"]))
+        case .anthropic:
+            text=(object["content"] as? [[String:Any]])?.filter { $0["type"] as? String=="text" }
+                .compactMap { $0["text"] as? String }.joined()
+            reason=object["stop_reason"] as? String
+            let input=count(usage["input_tokens"])
+            let created=count(usage["cache_creation_input_tokens"]) ?? 0
+            tokens=AIModelUsage(input:input.map { $0+min(created,Int.max-$0) },
+                                cached:count(usage["cache_read_input_tokens"]) ?? (input == nil ? nil : 0),
+                                output:count(usage["output_tokens"]))
+        }
+        return AIModelReply(text:text ?? "",finishReason:reason,usage:tokens)
+    }
+
 }
 
 

@@ -92,11 +92,17 @@ enum AIModelClient {
     }()
 
     static func send(provider: AIProvider, model: String, system: String, text: String, jpeg: Data? = nil) async throws -> String {
+        let reply=try await request(provider:provider,model:model,system:system,text:text,jpeg:jpeg)
+        guard !reply.text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else { throw AIProviderError.response }
+        return reply.text
+    }
+
+    static func request(provider: AIProvider, model: String, system: String, text: String, jpeg: Data? = nil) async throws -> AIModelReply {
         let request = try AIProviderRequest.make(provider: provider, model: model, system: system, text: text, jpeg: jpeg)
         let (data, response) = try await session.data(for: request)
         guard let response = response as? HTTPURLResponse else { throw AIProviderError.response }
         guard (200..<300).contains(response.statusCode) else { throw AIProviderError.status(response.statusCode) }
         guard data.count <= 1_048_576 else { throw AIProviderError.response }
-        return try AIProviderRequest.text(data, protocol: provider.kind)
+        return try AIProviderRequest.reply(data, protocol: provider.kind)
     }
 }

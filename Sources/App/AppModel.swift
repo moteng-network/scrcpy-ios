@@ -98,7 +98,11 @@ private final class ProfileStore {
                 turn.phase = .failed
                 turn.activity=(1...16).map { "Clicked item \($0)" }
                 turn.outcome="The model did not return a valid action."
-                try? AITrayHistory.save([turn],profile:profile.id)
+                turn.sentAt=Date(timeIntervalSinceNow:-12);turn.finishedAt=Date();turn.elapsed=12
+                turn.usage=AIModelUsage(input:18,cached:5,output:7)
+                var book=AITrayBook()
+                book.conversations[0].turns=[turn]
+                try? AITrayHistory.save(book,profile:profile.id)
             }
         }
         if CommandLine.arguments.contains("--autoconnect") { DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.connect() } }

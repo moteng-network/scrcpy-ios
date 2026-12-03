@@ -282,6 +282,61 @@ final class TrayLayoutUITests: XCTestCase {
         XCTAssertLessThanOrEqual(failure.frame.maxY,send.frame.minY)
     }
 
+    func testAITrayManagesConversationsAndAnchorsComposer() {
+        let app=XCUIApplication()
+        app.launchArguments=["--ui-test-mirror","--ui-test-reset","--ui-test-ai-failure","-AppleLanguages","(en)","-AppleLocale","en_US"]
+        app.launchEnvironment["SCRCPY_AI_TEST_STORE"]=UUID().uuidString
+        app.launch()
+        let runtime=app.buttons["runtimeSettings"]
+        XCTAssertTrue(runtime.waitForExistence(timeout:15))
+        runtime.tap()
+        let ai=app.buttons["aiControl"]
+        XCTAssertTrue(ai.waitForExistence(timeout:5))
+        if !ai.isHittable { app.swipeUp() }
+        ai.tap()
+        XCTAssertTrue(app.buttons["runtimeDone"].waitForNonExistence(timeout:8))
+        let sessions=app.buttons["aiConversations"]
+        XCTAssertTrue(sessions.waitForExistence(timeout:8))
+        XCTAssertTrue(app.staticTexts["aiMessageMetrics"].label.contains("18 / 5 / 7"))
+
+        let drag=app.descendants(matching:.any).matching(identifier:"aiTrayDrag").firstMatch
+        let grip=drag.coordinate(withNormalizedOffset:CGVector(dx:0,dy:0.5)).withOffset(CGVector(dx:12,dy:0))
+        grip.press(forDuration:0.05,thenDragTo:grip.withOffset(CGVector(dx:0,dy:-130)),withVelocity:.slow,thenHoldForDuration:0.1)
+        let resize=app.descendants(matching:.any).matching(identifier:"aiTrayResize").firstMatch
+        let corner=resize.coordinate(withNormalizedOffset:CGVector(dx:0.75,dy:0.7))
+        corner.press(forDuration:0.05,thenDragTo:corner.withOffset(CGVector(dx:-30,dy:100)),withVelocity:.slow,thenHoldForDuration:0.1)
+        let send=app.buttons["aiTaskStart"]
+        XCTAssertLessThan(resize.frame.maxY-send.frame.maxY,48)
+
+        sessions.tap()
+        let new=app.buttons["aiConversationNew"]
+        XCTAssertTrue(new.waitForExistence(timeout:5))
+        new.tap()
+        XCTAssertTrue(new.waitForNonExistence(timeout:5))
+        XCTAssertFalse(app.staticTexts["aiCurrentFailure"].exists)
+
+        sessions.tap()
+        let saved=app.buttons.matching(identifier:"aiConversationRow").allElementsBoundByIndex
+            .first { $0.label.contains("Search for tomorrow's weather") }
+        XCTAssertNotNil(saved)
+        saved?.tap()
+        XCTAssertTrue(new.waitForNonExistence(timeout:5))
+        XCTAssertTrue(app.staticTexts["aiCurrentFailure"].waitForExistence(timeout:5))
+        XCTAssertTrue(app.staticTexts["aiMessageMetrics"].label.contains("18 / 5 / 7"))
+
+        sessions.tap()
+        if !new.waitForExistence(timeout:3),sessions.isHittable { sessions.tap() }
+        XCTAssertTrue(new.waitForExistence(timeout:5))
+        let delete=app.buttons.matching(identifier:"aiConversationDelete")
+            .matching(NSPredicate(format:"NOT (label CONTAINS %@)", "Search for tomorrow's weather")).firstMatch
+        XCTAssertTrue(delete.waitForExistence(timeout:5),app.debugDescription)
+        delete.tap()
+        let confirm=app.alerts.buttons.matching(NSPredicate(format:"label IN %@", ["Delete","删除"])).firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout:5))
+        confirm.tap()
+        XCTAssertTrue(delete.waitForNonExistence(timeout:5))
+    }
+
     func testAITrayMoveResizePinAndEdgeHandle() {
         let app = launch(mirror:true)
         let runtime = app.buttons["runtimeSettings"]

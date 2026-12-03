@@ -125,6 +125,31 @@ final class AIProviderTests: XCTestCase {
         XCTAssertThrowsError(try calculate("divide","1","0"))
     }
 
+    func testUsageSeparatesCacheHitsAndSupportsMissingFigures() throws {
+        let openAI=Data(#"{"choices":[{"message":{"content":"{}"},"finish_reason":"stop"}],"usage":{"prompt_tokens":70,"prompt_tokens_details":{"cached_tokens":20},"completion_tokens":10}}"#.utf8)
+        let anthropic=Data(#"{"content":[{"type":"text","text":"{}"}],"stop_reason":"end_turn","usage":{"input_tokens":5,"cache_creation_input_tokens":8,"cache_read_input_tokens":40,"output_tokens":2}}"#.utf8)
+        let textOnly=Data(#"{"choices":[{"message":{"content":"{}"},"finish_reason":"length"}]}"#.utf8)
+        var total=try AIProviderRequest.reply(openAI,protocol:.openAI).usage
+        XCTAssertEqual(total, AIModelUsage(input:50,cached:20,output:10))
+        total.add(try AIProviderRequest.reply(anthropic,protocol:.anthropic).usage)
+        XCTAssertEqual(total, AIModelUsage(input:63,cached:60,output:12))
+        let missing=try AIProviderRequest.reply(textOnly,protocol:.openAI)
+        XCTAssertEqual(missing.finishReason,"length")
+        XCTAssertFalse(missing.usage.isComplete)
+        total.add(missing.usage)
+        XCTAssertEqual(total, AIModelUsage(input:63,cached:60,output:12))
+    }
+
+    func testWebSearchAndActionFormattingAreValidated() throws {
+        let action=try AIControlMove.parse(AIControlTool.searchWeb.example)
+        XCTAssertEqual(action.action,.searchWeb)
+        XCTAssertThrowsError(try AIControlMove.parse(#"{"action":"search_web","arguments":{"engine":"invalid","query":"weather"}}"#))
+        XCTAssertThrowsError(try AIControlMove.parse(#"{"action":"display","on":"true"}"#))
+        let wrapped="Next action\n```json\n"+AIControlTool.searchWeb.example+"\n```"
+        XCTAssertEqual(try AIControlMove.parse(wrapped).action,.searchWeb)
+        XCTAssertThrowsError(try AIControlMove.parse(wrapped+"\n"+wrapped))
+    }
+
     func testWorkspacePersistsAcrossToolInstancesAndRejectsEscapes() throws {
         let path=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString,isDirectory:true)
         defer { try? FileManager.default.removeItem(at:path) }

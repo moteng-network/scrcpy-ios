@@ -60,6 +60,22 @@ public final class ScrcpySession {
         guard String(decoding:output,as:UTF8.self).contains("Status: ok") else { throw AIControlFailure.toolFailed }
     }
 
+    public func searchWeb(engine:String,query:String) throws {
+        let endpoint: (base:String,parameter:String)
+        switch engine {
+        case "baidu": endpoint=("https://www.baidu.com/s","wd")
+        case "google": endpoint=("https://www.google.com/search","q")
+        case "bing": endpoint=("https://www.bing.com/search","q")
+        default: throw AIControlFailure.invalidAction
+        }
+        let unreserved=CharacterSet(charactersIn:"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+        guard !query.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,query.utf8.count<=1024,
+              let encoded=query.addingPercentEncoding(withAllowedCharacters:unreserved) else { throw AIControlFailure.invalidAction }
+        let url=endpoint.base+"?"+endpoint.parameter+"="+encoded
+        let output=try controlShell("am start -W -a android.intent.action.VIEW -d '"+url+"'",limit:4096)
+        guard String(decoding:output,as:UTF8.self).contains("Status: ok") else { throw AIControlFailure.toolFailed }
+    }
+
     public func readControlHierarchy() throws -> Data {
         let path = "/data/local/tmp/scrcpy-ios-ui-\(id)-\(UUID().uuidString).xml"
         let command = "trap 'rm -f \(path)' EXIT; trap 'exit' HUP INT TERM; uiautomator dump \(path) >/dev/null 2>&1 && cat \(path)"

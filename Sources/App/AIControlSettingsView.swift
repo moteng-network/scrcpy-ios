@@ -16,6 +16,7 @@ extension AIControlTool {
         case .rotate: return L("向左 / 向右旋转","Rotate left / right")
         case .vibrate: return L("远端震动","Vibrate Android")
         case .display: return L("远端息屏 / 亮屏","Turn Android display off / on")
+        case .searchWeb: return L("网页搜索（百度 / Google / Bing）","Web search (Baidu / Google / Bing)")
         case .openSettings: return L("打开 Android 设置","Open Android Settings")
         case .power: return L("短按远端电源键","Press Android power button")
         case .currentTime: return L("日期时间","Date and time")
@@ -46,7 +47,7 @@ struct AIControlSettingsView: View {
     @State private var page: Page?
     @State private var error: String?
     private enum Page: String, Identifiable {
-        case providers, tools, skills, mcp
+        case providers, tools, execution, skills, mcp
         var id: Self { self }
     }
 
@@ -57,6 +58,7 @@ struct AIControlSettingsView: View {
                 AIModelMenu(store: store, onError: { error = aiErrorMessage($0) })
                 entry(L("提供商与模型","Providers and models"), "cpu", .providers, "aiProviderModelsEntry")
                 entry(L("内置工具","Built-in tools"), "wrench.and.screwdriver", .tools, "aiToolSettings")
+                entry(L("执行与诊断","Execution and diagnostics"),"gauge.with.dots.needle.67percent",.execution,"aiExecutionSettings")
                 entry("Skills", "doc.text", .skills, "aiSkillSettings")
                 entry("MCP", "point.3.connected.trianglepath.dotted", .mcp, "aiMcpSettings")
                 if store.unableToLoad { Text(L("无法读取本机 AI 配置。","Could not read saved AI settings.")).foregroundStyle(Color.red) }
@@ -70,6 +72,7 @@ struct AIControlSettingsView: View {
                 switch page {
                 case .providers: AIProviderSettings(model: model, store: store)
                 case .tools: AIToolSettingsView(model: model, store: store)
+                case .execution: AIExecutionSettingsView(model:model,store:store)
                 case .skills: AISkillSettingsView(model: model, store: store)
                 case .mcp: AIMCPSettingsView(model: model, store: store)
                 }
