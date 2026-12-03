@@ -36,18 +36,22 @@ final class AIProviderTests: XCTestCase {
         XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer test-key")
         let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
         XCTAssertEqual(body["model"] as? String, "model-b")
+        XCTAssertEqual(body["max_completion_tokens"] as? Int, 64_000)
+        XCTAssertEqual(selected.models[1].inputBudget, 256_000)
         XCTAssertNil(body["reasoning_effort"])
         XCTAssertThrowsError(try AIProviderRequest.make(provider: selected, model: "model-b", system: "s", text: "", jpeg: Data([1])))
         selected.kind = .anthropic
         selected.baseURL = ""
         selected.models[0].acceptsImages = true
         selected.models[0].reasoning = .high
-        selected.models[0].contextSize = 32000
+        selected.models[0].contextSize = 32_000
+        selected.models[0].outputLimit = 4_096
         let image = try AIProviderRequest.make(provider: selected, model: "model-a", system: "s", text: "", jpeg: Data([1]))
         XCTAssertEqual(image.url?.path, "/v1/messages")
         XCTAssertEqual(image.value(forHTTPHeaderField: "x-api-key"), "test-key")
         XCTAssertNil(image.value(forHTTPHeaderField: "Authorization"))
         let imageBody = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(image.httpBody)) as? [String: Any])
+        XCTAssertEqual(imageBody["max_tokens"] as? Int, 4_096)
         XCTAssertEqual((imageBody["thinking"] as? [String: String])?["type"], "adaptive")
         XCTAssertEqual((imageBody["output_config"] as? [String: String])?["effort"], "high")
         let messages = try XCTUnwrap(imageBody["messages"] as? [[String: Any]])

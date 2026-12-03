@@ -72,7 +72,7 @@ struct RuntimeSettings: View {
     @ObservedObject var model: AppModel
     @Environment(\.dismiss) private var dismiss
     @State private var confirm = false
-    @State private var aiControl = false
+    var showAI: () -> Void = {}
     var body: some View {
         SheetPanel(title:L("远控设置","Remote settings"),subtitle:L("修改立即生效，并记住当前连接配置。","Changes take effect immediately and are remembered for this profile."),model:model) {
             SettingsColumns {
@@ -81,7 +81,7 @@ struct RuntimeSettings: View {
                     Toggle(L("展示虚拟按键","Show navigation keys"),isOn:model.option(\.showNavigation)).accessibilityIdentifier("opt.navigation")
                     Toggle(L("充电时保持远端唤醒","Keep remote awake while charging"),isOn:model.option(\.stayAwake)).accessibilityIdentifier("opt.awake")
                     Toggle(L("同步远端屏幕方向","Sync remote orientation"),isOn:model.option(\.syncRotation)).disabled(model.profile.viewOnly).accessibilityIdentifier("opt.rotation")
-                    Button { aiControl = true } label: { Label(L("AI 控制","AI control"),systemImage:"cpu") }
+                    Button(action:showAI, label: { Label(L("AI 控制","AI control"),systemImage:"cpu") })
                         .buttonStyle(AppButton()).disabled(!model.ready || model.profile.viewOnly)
                         .accessibilityIdentifier("aiControl")
                 }
@@ -98,10 +98,6 @@ struct RuntimeSettings: View {
                     HStack { Button(L("断开连接","Disconnect")) { confirm=true }.buttonStyle(AppButton(danger:true)).accessibilityIdentifier("disconnect"); Button(L("完成","Done")) { dismiss() }.buttonStyle(AppButton(primary:true)).accessibilityIdentifier("runtimeDone") }
         }
         .overlay { if confirm { ConfirmCard(title:L("断开连接？","Disconnect?"),message:L("确认结束当前远控会话。","End this remote-control session?"),actionTitle:L("确认断开","Disconnect"),cancel:{confirm=false},action:{dismiss();model.disconnect()}) } }
-        .sheet(isPresented:$aiControl) {
-            AIControlSheet(model:model, store:model.aiProviders, access:model.aiControlAccess)
-                .presentationDetents([.large])
-        }
     }
 }
 struct TextEditorSheet: View {

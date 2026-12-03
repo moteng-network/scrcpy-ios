@@ -20,7 +20,10 @@ public struct AIProviderModel: Codable, Identifiable, Equatable {
     public var name: String
     public var acceptsImages: Bool
     public var reasoning: AIReasoningEffort = .standard
+    public static let defaultContextSize = 256_000
+    public static let defaultOutputLimit = 64_000
     public var contextSize: Int?
+    public var outputLimit: Int?
 
     public init(name: String = "", acceptsImages: Bool = false) {
         self.name = name
@@ -31,11 +34,13 @@ public struct AIProviderModel: Codable, Identifiable, Equatable {
         var value = self
         value.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !value.name.isEmpty, !value.name.contains(where: \.isNewline),
-              contextSize.map({ (2048...10_000_000).contains($0) }) ?? true else { throw AIProviderError.model }
+              contextSize.map({ (2048...10_000_000).contains($0) }) ?? true,
+              outputLimit.map({ (1...10_000_000).contains($0) }) ?? true else { throw AIProviderError.model }
         return value
     }
 
-    public var outputReserve: Int { reasoning == .standard ? 1024 : min(4096, max(1024, (contextSize ?? 16384) / 4)) }
+    public var inputBudget: Int { contextSize ?? Self.defaultContextSize }
+    public var maximumOutput: Int { outputLimit ?? Self.defaultOutputLimit }
 }
 
 public struct AIProvider: Codable, Identifiable, Equatable {
@@ -198,7 +203,7 @@ public enum AIProviderRequest {
         case .openAI:
             if !provider.apiKey.isEmpty { request.setValue("Bearer " + provider.apiKey, forHTTPHeaderField: "Authorization") }
             if options.reasoning != .standard { body["reasoning_effort"] = options.reasoning.rawValue }
-            if options.contextSize != nil { body["max_completion_tokens"] = options.outputReserve }
+            body["max_completion_tokens"] = options.maximumOutput
             body["messages"] = [
                 ["role": "system", "content": system],
                 ["role": "user", "content": jpeg == nil ? text as Any : content]
@@ -206,7 +211,7 @@ public enum AIProviderRequest {
         case .anthropic:
             if !provider.apiKey.isEmpty { request.setValue(provider.apiKey, forHTTPHeaderField: "x-api-key") }
             request.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
-            body["max_tokens"] = options.outputReserve
+            body["max_tokens"] = options.maximumOutput
             if options.reasoning != .standard {
                 body["thinking"] = ["type": "adaptive"]
                 body["output_config"] = ["effort": options.reasoning.rawValue]
@@ -236,12 +241,14 @@ public enum AIProviderRequest {
 
 
 public enum AIObservationBudget {
+    public static func availableBytes(prefix: String, system: String, model: AIProviderModel, sendsImage: Bool) -> Int {
+        (model.inputBudget - (sendsImage ? 1600 : 0) - 128) * 3 - prefix.utf8.count - system.utf8.count
+    }
+
     public static func encode(_ nodes: [AIControlNode], prefix: String, system: String, model: AIProviderModel,
                               sendsImage: Bool) throws -> String {
         let encoder = JSONEncoder()
-        guard let context = model.contextSize else { return String(decoding: try encoder.encode(nodes), as: UTF8.self) }
-        let available = (context - model.outputReserve - (sendsImage ? 1600 : 0) - 128) * 3
-            - prefix.utf8.count - system.utf8.count
+        let available = availableBytes(prefix: prefix, system: system, model: model, sendsImage: sendsImage)
         guard available >= 2 else { throw AIProviderError.context }
         var used = 2
         var observations: [String] = []

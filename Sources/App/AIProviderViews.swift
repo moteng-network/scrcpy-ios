@@ -11,7 +11,7 @@ func aiErrorMessage(_ error: Error) -> String {
     switch error as? AIProviderError {
     case .address: return L("请输入有效的 HTTPS 接口地址。","Enter a valid HTTPS API address.")
     case .configuration: return L("请填写名称并至少添加一个模型，模型名不能重复。","Enter a name and add at least one model with a unique ID.")
-    case .model: return L("请填写模型 ID。上下文长度可留空，或填 2048 至 10000000。","Enter a model ID. Leave context size blank or enter 2048–10000000.")
+    case .model: return L("请填写模型 ID。输入上下文可填 2048 至 10000000，输出最多 10000000。","Enter a model ID. Input context accepts 2048–10000000 and output accepts 1–10000000.")
     case .context: return L("任务和工具定义超出模型的上下文设置。","The task and tool definitions exceed the configured model context.")
     case .credentials: return L("无法访问本机安全存储。","Could not access secure storage on this device.")
     case .response: return L("模型返回了无法读取的结果。","The model returned an unreadable response.")
@@ -229,6 +229,7 @@ private struct AIProviderModelEditor: View {
     @ObservedObject var app: AppModel
     @State var draft: AIProviderModel
     @State private var contextSize: String
+    @State private var outputLimit: String
     @State private var error: String?
     let save: (AIProviderModel?) throws -> Void
     let close: () -> Void
@@ -238,6 +239,7 @@ private struct AIProviderModelEditor: View {
         self.app = app
         _draft = State(initialValue: initial)
         _contextSize = State(initialValue: initial.contextSize.map(String.init) ?? "")
+        _outputLimit = State(initialValue: initial.outputLimit.map(String.init) ?? "")
         self.save = save
         self.close = close
         existing = !initial.name.isEmpty
@@ -256,9 +258,12 @@ private struct AIProviderModelEditor: View {
                     Text(L("中","Medium")).tag(AIReasoningEffort.medium)
                     Text(L("高","High")).tag(AIReasoningEffort.high)
                 }.accessibilityIdentifier("aiModelReasoning")
-                Text(L("上下文长度（tokens）","Context size (tokens)")).font(.subheadline)
-                TextField(L("自动","Automatic"), text: $contextSize).keyboardType(.numberPad).padding(12).background(Theme.field)
+                Text(L("输入上下文（tokens）","Input context (tokens)")).font(.subheadline)
+                TextField(String(AIProviderModel.defaultContextSize), text: $contextSize).keyboardType(.numberPad).padding(12).background(Theme.field)
                     .accessibilityIdentifier("aiModelContext")
+                Text(L("输出上限（tokens）","Maximum output (tokens)")).font(.subheadline)
+                TextField(String(AIProviderModel.defaultOutputLimit), text: $outputLimit).keyboardType(.numberPad).padding(12).background(Theme.field)
+                    .accessibilityIdentifier("aiModelOutputLimit")
                 if let error { Text(error).foregroundStyle(Color.red).font(.footnote) }
                 if existing {
                     Button(L("删除模型","Delete model"), role: .destructive) { apply(nil) }.buttonStyle(AppButton(danger: true))
@@ -276,8 +281,12 @@ private struct AIProviderModelEditor: View {
         do {
             guard var value else { try save(nil); return }
             let input = contextSize.trimmingCharacters(in: .whitespacesAndNewlines)
+            let limit = outputLimit.trimmingCharacters(in: .whitespacesAndNewlines)
             value.contextSize = Int(input)
-            guard input.isEmpty || value.contextSize != nil else { throw AIProviderError.model }
+            value.outputLimit = Int(limit)
+            guard (input.isEmpty || value.contextSize != nil), (limit.isEmpty || value.outputLimit != nil) else {
+                throw AIProviderError.model
+            }
             try save(value.validated())
         } catch { self.error = aiErrorMessage(error) }
     }

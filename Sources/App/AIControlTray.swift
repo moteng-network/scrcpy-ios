@@ -1,0 +1,579 @@
+import SwiftUI
+import ScrcpyCore
+
+struct AIControlTray: View {
+    @ObservedObject var model: AppModel
+    @ObservedObject var store: AIProviderStore
+    @ObservedObject var access: AIControlAccess
+    let conversationProfile: UUID
+    let compact: Bool
+    let historyHeight: CGFloat
+    let close: () -> Void
+    @Environment(\.scenePhase) private var scenePhase
+    @FocusState private var editing: Bool
+    @State private var instruction = ""
+    @State private var status = ""
+    @State private var running: Task<Void, Never>?
+    @State private var activeTurn: UUID?
+    @State private var previewTurn: UUID?
+    @State private var turns: [AITrayTurn] = []
+    @State private var historyExpanded = false
+    @State private var observing = false
+    @State private var voiceMode = false
+    @State private var purchasing = false
+    @State private var providers = false
+    @State private var confirmClear = false
+    @State private var selectedSkill: UUID?
+    @State private var approval: MCPApproval?
+    @State private var showingApproval = false
+    private struct MCPApproval {
+        let message: String
+        let reply: CheckedContinuation<Bool, Never>
+    }
+    @StateObject private var voice = AIVoiceInput()
+    @AppStorage("ai.voice.language") private var voiceLanguage = Locale.preferredLanguages.first ?? "en-US"
+
+    var body: some View {
+        VStack(spacing: 7) {
+            if access.unlocked {
+                if !turns.isEmpty { history }
+                if store.configuration.selection == nil {
+                    Button(L("配置模型","Configure model")) { providers = true }.buttonStyle(AppButton())
+                } else {
+                    composer
+                }
+                if voiceMode { voiceControls }
+                if (editing || voiceMode), let choice=store.configuration.selection,
+                   let provider=store.configuration.provider(for:choice) {
+                    HStack(spacing:6) {
+                        Text(L("任务和界面内容将发送给 ","The task and screen content are sent to ") + provider.name)
+                            .font(.caption2).foregroundStyle(Theme.muted)
+                        Spacer(minLength:0)
+                        if turns.isEmpty { options }
+                    }
+                }
+            } else {
+                paywall
+            }
+            if !status.isEmpty {
+                Text(status).font(.caption).lineLimit(historyExpanded ? 3 : 2)
+                    .foregroundStyle(Theme.muted).frame(maxWidth:.infinity,alignment:.leading)
+                    .accessibilityIdentifier("aiTaskStatus")
+            }
+        }
+        .padding(8)
+        .background(Theme.card.opacity(observing && !editing ? 0.66 : 0.97), in: RoundedRectangle(cornerRadius:16))
+        .overlay { RoundedRectangle(cornerRadius:16).strokeBorder(Color.white.opacity(0.14)).allowsHitTesting(false) }
+        .accessibilityIdentifier("aiTray")
+        .task {
+            turns = AITrayHistory.load(profile: conversationProfile)
+            await access.refresh()
+            if !access.unlocked {
+                do {
+                    try await access.loadProduct()
+                    if access.product == nil { status = L("商店商品暂不可用。","The store product is unavailable.") }
+                } catch { status = L("无法连接 App Store。","Could not connect to the App Store.") }
+            }
+        }
+        .sheet(isPresented: $providers) {
+            AIControlSettingsView(model: model, store: store).presentationDetents([.large])
+        }
+        .confirmationDialog(L("清除 AI 会话历史？","Clear AI conversation history?"), isPresented:$confirmClear) {
+            Button(L("清除","Clear"), role:.destructive) { turns.removeAll(); persist() }
+        }
+        .alert(L("允许 MCP 调用？","Allow MCP call?"), isPresented: $showingApproval, presenting: approval) { _ in
+            Button(L("允许一次","Allow once")) { resolveApproval(true) }
+            Button(L("拒绝","Deny"), role: .cancel) { resolveApproval(false) }
+        } message: { item in Text(item.message) }
+        .onDisappear { stop(); voice.cancel() }
+        .onChange(of: scenePhase) { if $0 == .background { stop(); voice.cancel(); voiceMode=false } }
+    }
+
+    private var composer: some View {
+        HStack(alignment:.bottom,spacing:6) {
+            HStack(alignment:.bottom,spacing:4) {
+                TextField(L("输入 AI 指令","Ask AI to control Android"),text:$instruction,axis:.vertical)
+                    .lineLimit(1...4).font(.system(size:15)).focused($editing)
+                    .textInputAutocapitalization(.sentences).accessibilityIdentifier("aiTask")
+                    .disabled(running != nil)
+                    .padding(.vertical,10)
+                if AIVoiceInput.supported {
+                    icon(voice.recording ? "stop.circle" : "mic",
+                         voice.recording ? L("结束录音","Finish recording") : L("语音输入","Voice input"),
+                         id:"aiVoice", action:pressMicrophone)
+                        .disabled(voice.busy || running != nil)
+                        .contextMenu { languages }
+                }
+            }
+            .padding(.leading,10).background(Theme.field.opacity(observing && !editing ? 0.7 : 1),
+                                               in:RoundedRectangle(cornerRadius:10))
+            if running != nil {
+                icon("stop.fill",L("停止","Stop"),id:"aiTaskStop",action:stop)
+                    .background(Theme.field,in:RoundedRectangle(cornerRadius:10))
+            } else {
+                icon("arrow.up",L("发送","Send"),id:"aiTaskStart") { send() }
+                    .background(Theme.accent.opacity(0.22),in:RoundedRectangle(cornerRadius:10))
+                    .disabled(!canSend || instruction.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+                    .contextMenu { settingsActions }
+            }
+        }
+    }
+
+    private var canSend: Bool {
+        running == nil && access.unlocked && model.aiSession != nil && store.configuration.selection != nil &&
+            !voice.busy && !voice.recording
+    }
+
+    private var history: some View {
+        VStack(alignment:.leading,spacing:5) {
+            HStack(spacing:6) {
+                Button {
+                    historyExpanded.toggle()
+                    editing=false
+                } label: {
+                    Label(L("历史","History"),systemImage:historyExpanded ? "chevron.down" : "chevron.up")
+                        .font(.caption.weight(.semibold))
+                }.buttonStyle(.plain).accessibilityIdentifier("aiHistory")
+                Spacer(minLength:0)
+                options
+            }
+            if historyExpanded {
+                ScrollViewReader { scroll in
+                    ScrollView {
+                        LazyVStack(alignment:.leading, spacing:9) {
+                            ForEach(turns) { turn in historyRow(turn).id(turn.id) }
+                        }
+                    }.frame(height:historyHeight)
+                    .onAppear { if let last=turns.last { scroll.scrollTo(last.id,anchor:.bottom) } }
+                    .onChange(of:turns.count) { _ in if let last=turns.last { scroll.scrollTo(last.id,anchor:.bottom) } }
+                }
+            } else if let turn=turns.first(where: { $0.id==previewTurn }) ?? turns.last {
+                HStack(alignment:.top,spacing:6) {
+                    VStack(alignment:.leading,spacing:3) {
+                        Text(turn.instruction).font(.caption.weight(.semibold)).lineLimit(1)
+                        if let latest=turn.outcome.isEmpty ? turn.activity.last : turn.outcome {
+                            Text(latest).font(.caption).foregroundStyle(Theme.muted).lineLimit(1)
+                        }
+                    }
+                    Spacer(minLength:0)
+                    retryButton(turn)
+                }
+                .padding(.horizontal,4)
+            }
+        }
+    }
+
+    private var options: some View {
+        Menu { settingsActions } label: {
+            Image(systemName:"ellipsis").frame(width:32,height:30)
+        }.accessibilityLabel(L("AI 选项","AI options"))
+    }
+
+    private func historyRow(_ turn: AITrayTurn) -> some View {
+        VStack(alignment:.leading,spacing:5) {
+            Text(turn.instruction).font(.subheadline).textSelection(.enabled)
+                .padding(8).background(Theme.accent.opacity(0.14),in:RoundedRectangle(cornerRadius:8))
+                .frame(maxWidth:.infinity,alignment:.trailing)
+            ForEach(Array(turn.activity.enumerated()),id:\.offset) { _, label in
+                Text(label).font(.caption).foregroundStyle(Theme.muted)
+            }
+            if !turn.outcome.isEmpty {
+                Text(turn.outcome).font(.subheadline).textSelection(.enabled)
+            }
+            retryButton(turn)
+        }
+    }
+
+    @ViewBuilder private func retryButton(_ turn: AITrayTurn) -> some View {
+        if turn.phase == .failed {
+            Button { send(retrying:turn.id) } label: {
+                Label(L("重试","Retry"),systemImage:"arrow.clockwise").font(.caption.weight(.semibold))
+            }.buttonStyle(.plain).disabled(!canSend).accessibilityIdentifier("aiTaskRetry")
+        }
+    }
+
+    private var paywall: some View {
+        VStack(spacing:8) {
+            Text(L("一次购买解锁 AI 控制。模型费用由所选提供商结算。",
+                   "Unlock AI control with a one-time purchase. The chosen provider bills model usage.")).font(.subheadline)
+            if let product = access.product {
+                Button(L("解锁 AI 控制","Unlock AI control") + " · " + product.displayPrice) {
+                    performPurchase { try await access.purchase() }
+                }.buttonStyle(AppButton(primary:true)).disabled(purchasing)
+            }
+            Button(L("恢复购买","Restore purchases")) {
+                performPurchase {
+                    try await access.restore()
+                    if !access.unlocked { status=L("没有可恢复的购买。","No purchase to restore.") }
+                }
+            }.buttonStyle(AppButton()).disabled(purchasing)
+        }
+    }
+
+    private func icon(_ symbol:String,_ title:String,id:String,action:@escaping () -> Void) -> some View {
+        Button(action:action) {
+            Image(systemName:symbol).font(.system(size:16,weight:.semibold)).frame(width:38,height:38)
+        }.buttonStyle(.plain).accessibilityLabel(title).accessibilityIdentifier(id)
+    }
+
+    @ViewBuilder private var settingsActions: some View {
+        Button(L("AI 控制设置","AI control settings")) { providers=true }.disabled(running != nil)
+        if let choice=store.configuration.selection, let provider=store.configuration.provider(for:choice) {
+            Text(provider.name + " / " + choice.model)
+        }
+        let skills=store.configuration.control.skills.filter(\.enabled)
+        if !skills.isEmpty {
+            Menu("Skill") {
+                Button(L("无 Skill","No skill")) { selectedSkill=nil }
+                ForEach(skills) { skill in Button(skill.name) { selectedSkill=skill.id } }
+            }.disabled(running != nil)
+        }
+        if !turns.isEmpty {
+            Button(L("清除历史","Clear history"),role:.destructive) { confirmClear=true }.disabled(running != nil)
+        }
+        Button(L("关闭浮层","Close tray")) { close() }
+    }
+
+    @ViewBuilder private var languages: some View {
+        ForEach(["zh-CN","en-US","ja-JP","ko-KR","fr-FR","de-DE","es-ES","it-IT","pt-BR"],id:\.self) { language in
+            Button(model.effectiveLocale.localizedString(forIdentifier:language) ?? language) { voiceLanguage=language }
+        }
+    }
+
+    private var voiceControls: some View {
+        HStack(spacing:6) {
+            Text(model.profile.forwardMic
+                 ? L("请先关闭麦克风转发。","Turn off microphone forwarding to use voice input.")
+                 : voice.message.isEmpty ? L("语音输入","Voice input") : voice.message).font(.caption)
+            Spacer(minLength:0)
+            Menu { languages } label: { Image(systemName:"globe") }
+                .disabled(voice.busy || voice.recording).accessibilityLabel(L("识别语言","Recognition language"))
+            Button { voice.cancel();voiceMode=false } label: { Image(systemName:"xmark") }
+                .accessibilityLabel(L("关闭语音输入","Close voice input"))
+        }.buttonStyle(.plain)
+    }
+
+    private func pressMicrophone() {
+        if voice.recording { voice.finishRecording(); return }
+        editing=false;voiceMode=true
+        guard !model.profile.forwardMic else { return }
+        voice.start(language:voiceLanguage,playingRemoteAudio:model.profile.forwardAudio) { text in
+            instruction += (instruction.isEmpty ? "" : " ") + text
+            voiceMode=false
+        }
+    }
+
+    private func persist() {
+        do { try AITrayHistory.save(turns,profile:conversationProfile) }
+        catch { status=L("会话历史无法保存到本机。","Could not save conversation history on this device.") }
+    }
+
+    private func update(_ id:UUID,_ edit:(inout AITrayTurn) -> Void) {
+        guard let index=turns.firstIndex(where:{$0.id==id}) else { return }
+        edit(&turns[index])
+        persist()
+    }
+
+    @MainActor private func performPurchase(_ operation:@escaping @MainActor () async throws -> Void) {
+        guard !purchasing else { return }
+        purchasing=true
+        Task {
+            defer { purchasing=false }
+            do { try await operation() }
+            catch { status=L("商店操作失败，请稍后重试。","The store operation failed. Please try again.") }
+        }
+    }
+
+    @MainActor private func stop() {
+        running?.cancel()
+        resolveApproval(false)
+        if let id=activeTurn {
+            activeTurn=nil
+            update(id) { $0.phase = .stopped; $0.outcome=L("任务已停止。","Task stopped.") }
+            status=""
+        }
+    }
+
+    @MainActor private func resolveApproval(_ decision: Bool) {
+        guard let current = approval else { return }
+        approval=nil;showingApproval=false
+        current.reply.resume(returning:decision)
+    }
+
+    @MainActor private func send(retrying:UUID?=nil) {
+        guard canSend, let session=model.aiSession, let choice=store.configuration.selection,
+              let provider=store.configuration.provider(for:choice) else { return }
+        let turn:AITrayTurn
+        if let retrying {
+            guard let failure=turns.first(where:{$0.id==retrying && $0.phase == .failed}) else { return }
+            turn=failure
+            update(turn.id) { $0.phase = .running; $0.outcome="" }
+        } else {
+            let text=instruction.trimmingCharacters(in:.whitespacesAndNewlines)
+            guard !text.isEmpty, text.utf8.count <= 8192 else {
+                status=L("任务文字最多 8 KB。","Task text must not exceed 8 KB.");return
+            }
+            turn=AITrayTurn(instruction:text,skillID:selectedSkill)
+            turns.append(turn)
+            if turns.count>32 { turns.removeFirst(turns.count-32) }
+            instruction=""
+            persist()
+        }
+        editing=false;observing=true;voiceMode=false
+        if compact { historyExpanded=false }
+        else if turns.count==1 && retrying==nil { historyExpanded=true }
+        activeTurn=turn.id
+        previewTurn=turn.id
+        let configuration=store.configuration.control
+        let skill=configuration.skills.first { $0.id==turn.skillID && $0.enabled }
+        let conversation=AITrayHistory.recentContext(turns,excluding:turn.id)
+        running=Task {
+            defer { running=nil }
+            do {
+                let text=try await run(turn,using:choice,provider:provider,session:session,settings:configuration,skill:skill,conversation:conversation)
+                finish(turn.id,phase:.completed,text:text)
+            } catch is CancellationError {
+                finish(turn.id,phase:.stopped,text:L("任务已停止。","Task stopped."))
+            } catch {
+                finish(turn.id,phase:.failed,text:taskError(error))
+            }
+        }
+    }
+
+    @MainActor private func finish(_ id:UUID,phase:AITrayTurn.Phase,text:String) {
+        guard activeTurn==id else { return }
+        activeTurn=nil;status=""
+        update(id) { $0.phase=phase;$0.outcome=text }
+    }
+
+    @MainActor private func run(_ turn: AITrayTurn, using choice: AIModelChoice, provider: AIProvider, session: ScrcpySession,
+                                settings: AIControlSettings, skill: AISkill?, conversation: String) async throws -> String {
+        guard let modelOptions = provider.model(named: choice.model) else { throw AIProviderError.model }
+        let imageAllowed = modelOptions.acceptsImages && settings.allows(.image)
+        let enabled = AIControlTool.allCases.filter { settings.allows($0) && ($0 != .image && $0 != .point || imageAllowed) }
+        var catalog = enabled.map(\.example).joined(separator: "\n")
+        if enabled.contains(.key) { catalog += "\n" + AIKeyStroke.description }
+        if enabled.contains(.rotate) { catalog += "\nrotate direction is left or right." }
+        if enabled.contains(.vibrate) { catalog += "\nvibrate durationMs must be 50–500." }
+        if enabled.contains(.display) { catalog += "\ndisplay on=true wakes Android; on=false turns off only the physical display." }
+        if enabled.contains(.power) { catalog += "\npower briefly presses Android's power button and toggles sleep." }
+        var tools: [String: (AIMCPServer, AIMCPTool)] = [:]
+        var index = 1
+        for server in settings.servers where server.enabled {
+            for tool in server.tools where server.allowed.contains(tool.name) {
+                let id = "mcp_\(index)"
+                tools[id] = (server, tool)
+                index += 1
+                catalog += "\n" + #"{"action":"mcp","tool":""# + id + #"","arguments":{}}"# + " " + tool.name + " " + tool.description + " " + tool.schema
+            }
+        }
+        let skillPrompt = skill.map { "\nUser-selected skill \($0.name):\n\($0.instructions)" } ?? ""
+        var connections: [UUID: AIMCPClient.Connection] = [:]
+        defer { for connection in connections.values { connection.close() } }
+        var progress = turn.progress
+        while progress.step <= 20 {
+            try check(session)
+            status = L("正在读取远端界面…","Reading the Android screen…")
+            let width = model.videoWidth, height = model.videoHeight
+            let nodes = await Task.detached {
+                (try? AIControlHierarchy.parse(session.readControlHierarchy())) ?? []
+            }.value
+            try check(session)
+            let renderer = model.renderer
+            var jpeg: Data?
+            if imageAllowed && (progress.wantsImage || nodes.isEmpty) {
+                jpeg = await Task.detached { renderer.latestJPEG() }.value
+                if width != model.videoWidth || height != model.videoHeight { continue }
+            }
+            try check(session)
+            let previousResult = progress.actionPending == true
+                ? "The previous action may have executed. Observe the current screen before repeating it."
+                : progress.toolResult
+            let currentTask = "Task: \(turn.instruction)\(skillPrompt)"
+            let observation = "\nAvailable actions:\n\(catalog)\nImages enabled: \(imageAllowed)\nRecent actions: \(progress.actions.suffix(5).joined(separator: ", "))\nLatest tool result: \(previousResult)\nUI nodes: "
+            let remaining = AIObservationBudget.availableBytes(prefix: currentTask + observation,
+                system: AIControlMove.instructions, model: modelOptions, sendsImage: jpeg != nil)
+            let context = conversation.utf8.count <= remaining / 3 ? conversation : ""
+            let prefix = currentTask + context + observation
+            let screen = try AIObservationBudget.encode(nodes, prefix: prefix, system: AIControlMove.instructions,
+                                                        model: modelOptions, sendsImage: jpeg != nil)
+            let prompt = prefix + screen
+            status=L("正在向模型请求下一步…","Asking the model for the next action…")
+            let reply = try await AIModelClient.send(provider: provider, model: choice.model,
+                system: AIControlMove.instructions, text: prompt, jpeg: jpeg)
+            let move = try AIControlMove.parse(reply)
+            try check(session)
+            if width != model.videoWidth || height != model.videoHeight {
+                progress.step += 1
+                update(turn.id) { $0.progress=progress }
+                continue
+            }
+            if let tool = AIControlTool(rawValue: move.action.rawValue),
+               !enabled.contains(tool) { throw AIControlFailure.toolDisabled }
+            var activity=describe(move,nodes:nodes,tools:tools)
+            if let activity { status=L("正在","Running: ") + activity }
+            progress.step += 1
+            progress.wantsImage = false
+            progress.actionPending = true
+            progress.toolResult = ""
+            progress.actions.append(move.action.rawValue)
+            if progress.actions.count>5 { progress.actions.removeFirst() }
+            update(turn.id) { $0.progress=progress }
+            switch move.action {
+            case .done:
+                return move.text ?? L("任务已结束。","Task finished.")
+            case .image:
+                guard imageAllowed, jpeg == nil else { throw AIControlFailure.imageUnavailable }
+                progress.wantsImage = true
+            case .tap:
+                guard let node = nodes.first(where: { $0.id == move.node }) else { throw AIControlFailure.unreadable }
+                try await Task.detached { try session.tapControlNode(x: node.x, y: node.y) }.value
+            case .home:
+                session.key(3)
+            case .back:
+                session.key(4)
+            case .text:
+                guard let text = move.text, text.utf8.count <= 8192 else { throw AIControlFailure.unreadable }
+                try session.paste(text)
+            case .point, .swipe:
+                guard move.action == .swipe || jpeg != nil else { throw AIControlFailure.unreadable }
+                try await gesture(move, width: width, height: height, session: session)
+            case .key:
+                guard let key = move.key else { throw AIControlFailure.unreadable }
+                let stroke = try AIKeyStroke(key: key, modifiers: move.modifiers ?? [])
+                session.key(stroke.code, meta: stroke.meta)
+            case .rotate:
+                guard let direction = move.direction, ["left", "right"].contains(direction) else { throw AIControlFailure.unreadable }
+                model.rotate(right: direction == "right")
+            case .display:
+                guard let on = move.on else { throw AIControlFailure.unreadable }
+                model.setRemoteScreen(on: on)
+            case .power:
+                model.pressRemotePowerKey()
+            case .vibrate:
+                guard let duration = move.durationMs else { throw AIControlFailure.unreadable }
+                do { try await Task.detached { try session.vibrateForAI(milliseconds: duration) }.value }
+                catch AIControlFailure.toolFailed {
+                    activity = L("远端震动不可用","Remote vibration unavailable")
+                    progress.toolResult = "The remote Android vibrator could not be used."
+                }
+            case .mcp:
+                guard let id = move.tool, let (server, tool) = tools[id],
+                      let arguments = move.arguments, case .object = arguments else { throw AIControlFailure.toolDisabled }
+                let encoded = try JSONEncoder().encode(arguments)
+                guard encoded.count <= 4096, let json = try JSONSerialization.jsonObject(with: encoded) as? [String: Any] else {
+                    throw AIControlFailure.unreadable
+                }
+                status = L("等待确认 MCP 调用","Waiting for MCP approval")
+                let approved = await withCheckedContinuation { continuation in
+                    approval = MCPApproval(message: server.name + " / " + tool.name + "\n\n" +
+                        String(decoding: encoded, as: UTF8.self), reply: continuation)
+                    showingApproval = true
+                }
+                try check(session)
+                guard approved else {
+                    activity = L("已拒绝 MCP 调用","MCP call declined")
+                    progress.toolResult = "The user declined the MCP call."
+                    break
+                }
+                do {
+                    let connection: AIMCPClient.Connection
+                    if let existing = connections[server.id] { connection = existing }
+                    else {
+                        connection = try await AIMCPClient.connect(server)
+                        connections[server.id] = connection
+                    }
+                    guard try await connection.list().contains(tool) else { throw AIControlFailure.toolDisabled }
+                    try check(session)
+                    let output = try await connection.call("tools/call", ["name": tool.name, "arguments": json])
+                    progress.toolResult = try AIMCPClient.output(output)
+                } catch {
+                    try check(session)
+                    activity = L("MCP 调用失败","MCP call failed")
+                    progress.toolResult = "The MCP operation failed. It may have executed. Do not retry automatically."
+                }
+            }
+            progress.actionPending = false
+            try check(session)
+            update(turn.id) {
+                $0.progress=progress
+                if let activity { $0.activity.append(activity) }
+            }
+            if !progress.wantsImage { try await Task.sleep(nanoseconds: 400_000_000) }
+        }
+        throw AIControlFailure.tooManySteps
+    }
+
+    private func describe(_ move:AIControlMove,nodes:[AIControlNode],tools:[String:(AIMCPServer,AIMCPTool)]) -> String? {
+        switch move.action {
+        case .tap:
+            guard let node=nodes.first(where:{$0.id==move.node}) else { return L("点击控件","Tap UI element") }
+            let label=node.text.isEmpty ? node.resource.split(separator:"/").last.map(String.init) ?? "" : node.text
+            return label.isEmpty ? L("点击控件","Tap UI element") : L("点击「","Tap “") + String(label.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(60)) + L("」","”")
+        case .point: return L("点击画面上的位置","Tap a position on the screen")
+        case .swipe:
+            guard let x=move.x,let y=move.y,let toX=move.toX,let toY=move.toY,
+                  [x,y,toX,toY].allSatisfy({ (0...1000).contains($0) }) else { return nil }
+            let dx=toX-x,dy=toY-y
+            if abs(dx)>abs(dy) { return dx>0 ? L("向右滑动","Swipe right") : L("向左滑动","Swipe left") }
+            return dy>0 ? L("向下滑动","Swipe down") : L("向上滑动","Swipe up")
+        case .back: return L("返回上一页","Go back")
+        case .home: return L("返回 Android 主页","Open Android Home")
+        case .text: return L("输入文字","Enter text")
+        case .key:
+            let names=(move.modifiers ?? []) + [move.key ?? ""]
+            return L("按键 ","Press ") + String(names.map { $0.uppercased() }.joined(separator:"+").prefix(60))
+        case .rotate: return move.direction=="right" ? L("向右旋转","Rotate right") : L("向左旋转","Rotate left")
+        case .display: return move.on==true ? L("发送亮屏指令","Send a wake-screen command") : L("发送息屏指令","Send a screen-off command")
+        case .power: return L("短按远端电源键","Press the remote power button")
+        case .vibrate: return L("请求远端震动","Request remote vibration")
+        case .image: return L("读取投屏画面","Read a video frame")
+        case .mcp:
+            guard let id=move.tool,let (server,tool)=tools[id] else { return nil }
+            return L("调用 ","Call ") + server.name + " / " + tool.name
+        case .done: return nil
+        }
+    }
+
+    @MainActor private func check(_ session: ScrcpySession) throws {
+        try Task.checkCancellation()
+        guard model.aiSession === session, access.unlocked else { throw AIControlFailure.disconnected }
+    }
+
+    @MainActor private func gesture(_ move: AIControlMove, width: Int, height: Int, session: ScrcpySession) async throws {
+        func position(_ x: Int?, _ y: Int?) throws -> (Int, Int) {
+            guard let x, let y, (0...1000).contains(x), (0...1000).contains(y) else { throw AIControlFailure.unreadable }
+            return (x * (width - 1) / 1000, y * (height - 1) / 1000)
+        }
+        let start = try position(move.x, move.y)
+        let end = move.action == .swipe ? try position(move.toX, move.toY) : start
+        let pointer: UInt64 = 0x4000_0000_0000_0000
+        var current = start
+        func send(_ action: UInt8, pressure: Double) {
+            session.send(Control.touch(action: action, pointer: pointer, x: current.0, y: current.1,
+                                       width: width, height: height, pressure: pressure))
+        }
+        send(0, pressure: 1)
+        defer { send(1, pressure: 0) }
+        if move.action == .swipe {
+            for fraction in 1...8 {
+                try await Task.sleep(nanoseconds: 35_000_000)
+                try check(session)
+                current = (start.0 + (end.0 - start.0) * fraction / 8, start.1 + (end.1 - start.1) * fraction / 8)
+                send(2, pressure: 1)
+            }
+        } else { try await Task.sleep(nanoseconds: 60_000_000) }
+    }
+
+    private func taskError(_ error: Error) -> String {
+        switch error as? AIControlFailure {
+        case .disconnected: return L("远控已断开，任务停止。","The remote session ended. Task stopped.")
+        case .unreadable: return L("无法读取界面或模型动作。","Could not read the screen or the model’s action.")
+        case .imageUnavailable: return L("界面信息不足，当前模型或连接无法提供图像。","More screen detail is needed, but image input is unavailable.")
+        case .tooManySteps: return L("已达到单次任务的步数上限。","The task reached its step limit.")
+        case .toolDisabled: return L("模型请求了未启用的工具。","The model requested a disabled tool.")
+        case .toolFailed: return L("远端工具执行失败。","The Android tool failed.")
+        case nil: return aiErrorMessage(error)
+        }
+    }
+}
