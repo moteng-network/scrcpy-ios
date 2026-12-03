@@ -183,8 +183,24 @@ struct AIControlTray: View {
     }
 
     private var statusLine: some View {
-        Text(status).font(.caption).lineLimit(2).foregroundStyle(Theme.muted)
-            .frame(maxWidth:.infinity,alignment:.leading).accessibilityIdentifier("aiTaskStatus")
+        HStack(spacing:6) {
+            Text(status).font(.caption).lineLimit(2).foregroundStyle(Theme.muted)
+                .frame(maxWidth:.infinity,alignment:.leading).accessibilityIdentifier("aiTaskStatus")
+            if let turn=turns.first(where: { $0.id==activeTurn }) {
+                let remaining=max(0,stepLimit-turn.progress.step+1)
+                Button {
+                    editingLimit=true
+                } label: {
+                    Text(L("剩余 \(remaining) 步","Steps left · \(remaining)"))
+                        .font(.caption2.weight(.medium).monospacedDigit()).fixedSize()
+                        .padding(.horizontal,7).frame(minHeight:28)
+                        .foregroundStyle(Theme.accent)
+                        .background(Theme.field,in:RoundedRectangle(cornerRadius:7))
+                }.buttonStyle(.plain)
+                    .accessibilityHint(L("调整会话步数上限","Adjust the conversation step limit"))
+                    .accessibilityIdentifier("aiRemainingSteps")
+            }
+        }.layoutPriority(1)
     }
 
     private func changedConversation() {
@@ -455,7 +471,7 @@ struct AIControlTray: View {
                 ForEach(skills) { skill in Button(skill.name) { selectedSkill=skill.id } }
             }.disabled(running != nil)
         }
-        Button(L("会话步数上限","Conversation step limit")) { editingLimit=true }.disabled(running != nil)
+        Button(L("会话步数上限","Conversation step limit")) { editingLimit=true }
         Button(L("查看诊断明细","View diagnostics")) { showingDiagnostics=true }.disabled(running != nil)
         Button(L("收起浮层","Collapse tray")) { presentation = .collapsed }
         Button(L("关闭浮层","Close tray")) { presentation = .closed }
@@ -553,19 +569,19 @@ struct AIControlTray: View {
         activeTurn=turn.id
         startedAt=Date()
         previewTurn=turn.id
+        status=L("正在读取远端界面…","Reading the Android screen…")
         let configuration=store.configuration.control
-        let limit=stepLimit
         let sessionID=book.active.id
         let skill=configuration.skills.first { $0.id==turn.skillID && $0.enabled }
         let conversation=AITrayHistory.recentContext(turns,excluding:turn.id)
         running=Task {
             defer { running=nil }
             do {
-                let text=try await run(turn,using:choice,provider:provider,session:session,settings:configuration,skill:skill,conversation:conversation,limit:limit,sessionID:sessionID)
+                let text=try await run(turn,using:choice,provider:provider,session:session,settings:configuration,skill:skill,conversation:conversation,sessionID:sessionID)
                 finish(turn.id,phase:.completed,text:text)
             } catch is CancellationError {
                 finish(turn.id,phase:.stopped,text:L("任务已停止。","Task stopped."))
-            } catch AIControlFailure.tooManySteps {
+            } catch AIControlFailure.tooManySteps(let limit) {
                 finish(turn.id,phase:.failed,text:L("已用完本次任务的 \(limit) 步。提高上限后可继续。","This task used its \(limit)-step limit. Raise it to continue."),limited:true)
             } catch {
                 finish(turn.id,phase:.failed,text:taskError(error))
@@ -589,7 +605,7 @@ struct AIControlTray: View {
     }
 
     @MainActor private func run(_ turn: AITrayTurn, using choice: AIModelChoice, provider: AIProvider, session: ScrcpySession,
-                                settings: AIControlSettings, skill: AISkill?, conversation: String, limit:Int, sessionID:UUID) async throws -> String {
+                                settings: AIControlSettings, skill: AISkill?, conversation: String, sessionID:UUID) async throws -> String {
         guard let modelOptions = provider.model(named: choice.model) else { throw AIProviderError.model }
         let imageAllowed = modelOptions.acceptsImages && settings.allows(.image)
         let enabled = AIControlTool.allCases.filter { settings.allows($0) && ($0 != .image && $0 != .point || imageAllowed) }
@@ -625,8 +641,10 @@ struct AIControlTray: View {
         defer { for connection in connections.values { connection.close() } }
         var progress = turn.progress
         var navigationAttempts: [String:Int] = [:]
-        while progress.step <= limit {
+        while true {
             try check(session)
+            let limit=stepLimit
+            guard progress.step<=limit else { throw AIControlFailure.tooManySteps(limit) }
             status = L("正在读取远端界面…","Reading the Android screen…")
             let width = model.videoWidth, height = model.videoHeight
             let (wakefulness,nodes) = await Task.detached {
@@ -819,7 +837,6 @@ struct AIControlTray: View {
                 }
             } else if !progress.wantsImage { try await Task.sleep(nanoseconds: 400_000_000) }
         }
-        throw AIControlFailure.tooManySteps
     }
 
     @MainActor private func requestMove(provider:AIProvider,modelName:String,prompt:String,jpeg:Data?,

@@ -1,7 +1,8 @@
 import Foundation
 
 public enum AIControlFailure: Error {
-    case disconnected, unreadable, invalidAction, truncatedReply, stalled, tooManySteps, imageUnavailable, toolDisabled, toolFailed
+    case disconnected, unreadable, invalidAction, truncatedReply, stalled, imageUnavailable, toolDisabled, toolFailed
+    case tooManySteps(Int)
 }
 
 public struct AIControlNode: Encodable {

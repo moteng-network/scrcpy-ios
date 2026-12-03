@@ -187,11 +187,14 @@ final class AIProviderTests: XCTestCase {
         var options = try JSONDecoder().decode(AIProviders.self, from: Data(#"{"providers":[]}"#.utf8))
         XCTAssertTrue(options.control.allows(.key))
         XCTAssertTrue(options.control.allows(.power))
+        XCTAssertEqual(options.control.effectiveStepLimit, 64)
+        options.control.stepLimit = 20
         options.control.tools["power"] = false
         options.control.tools["tap"] = false
         let restored = try JSONDecoder().decode(AIProviders.self, from: JSONEncoder().encode(options))
         XCTAssertFalse(restored.control.allows(.power))
         XCTAssertFalse(restored.control.allows(.tap))
+        XCTAssertEqual(restored.control.effectiveStepLimit, 20)
     }
 
     func testNamedKeysKeepSystemPowerSeparateAndProduceModifierEvents() throws {
