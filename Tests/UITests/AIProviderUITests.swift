@@ -57,6 +57,9 @@ final class AIProviderUITests: XCTestCase {
             XCTAssertTrue(modelID.waitForExistence(timeout: 6))
             modelID.tap()
             modelID.typeText(model)
+            let testConnection = app.buttons["aiModelTest"]
+            XCTAssertTrue(testConnection.exists)
+            XCTAssertTrue(testConnection.isEnabled)
             app.buttons["aiModelSave"].tap()
             app.buttons["aiProviderSave"].tap()
             XCTAssertTrue(app.buttons["aiProviderAdd"].waitForExistence(timeout: 6))

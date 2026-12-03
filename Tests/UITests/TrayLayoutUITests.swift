@@ -256,6 +256,49 @@ final class TrayLayoutUITests: XCTestCase {
         XCTAssertLessThanOrEqual(handle.frame.maxY,app.frame.maxY)
         snapshot("tray-landscape")
     }
+    func testAITrayMoveResizePinAndEdgeHandle() {
+        let app = launch(mirror:true)
+        let runtime = app.buttons["runtimeSettings"]
+        XCTAssertTrue(runtime.waitForExistence(timeout: 15))
+        runtime.tap()
+        let ai = app.buttons["aiControl"]
+        XCTAssertTrue(ai.waitForExistence(timeout: 5))
+        if !ai.isHittable { app.swipeUp() }
+        ai.tap()
+        XCTAssertTrue(app.buttons["runtimeDone"].waitForNonExistence(timeout:8))
+        let drag = app.descendants(matching:.any).matching(identifier:"aiTrayDrag").firstMatch
+        let resize = app.descendants(matching:.any).matching(identifier:"aiTrayResize").firstMatch
+        let pin = app.buttons["aiTrayPin"]
+        XCTAssertTrue(pin.waitForExistence(timeout:10),app.debugDescription)
+        XCTAssertTrue(drag.exists,app.debugDescription)
+        let initialY = drag.frame.minY
+        let grip = drag.coordinate(withNormalizedOffset:CGVector(dx:0,dy:0.5)).withOffset(CGVector(dx:12,dy:0))
+        grip.press(forDuration:0.05,thenDragTo:grip.withOffset(CGVector(dx:0,dy:-95)),withVelocity:.slow,thenHoldForDuration:0.1)
+        XCTAssertLessThan(drag.frame.minY,initialY - 60)
+        let initialRight = pin.frame.maxX
+        let corner = resize.coordinate(withNormalizedOffset:CGVector(dx:0.75,dy:0.7))
+        corner.press(forDuration:0.05,thenDragTo:corner.withOffset(CGVector(dx:-65,dy:55)),withVelocity:.slow,thenHoldForDuration:0.1)
+        XCTAssertLessThan(pin.frame.maxX,initialRight - 40)
+        let resizedRight = pin.frame.maxX
+        remotePoint(app).tap()
+        XCTAssertTrue(pin.isHittable)
+        pin.tap()
+        remotePoint(app).tap()
+        let bar = app.buttons["aiTrayExpand"]
+        XCTAssertTrue(bar.waitForExistence(timeout: 5))
+        let start = bar.coordinate(withNormalizedOffset:CGVector(dx:0.5,dy:0.5))
+        let target = app.coordinate(withNormalizedOffset:CGVector(dx:0.02,dy:0.6))
+        start.press(forDuration:0.05,thenDragTo:target,withVelocity:.slow,thenHoldForDuration:0.1)
+        XCTAssertLessThan(bar.frame.midX,app.frame.midX)
+        bar.tap()
+        XCTAssertTrue(pin.waitForExistence(timeout:5))
+        XCTAssertEqual(pin.frame.maxX,resizedRight,accuracy:8)
+        XCUIDevice.shared.orientation = .landscapeLeft
+        XCTAssertTrue(resize.waitForExistence(timeout:5))
+        XCTAssertLessThan(pin.frame.maxX,app.buttons["mirrorAIControl"].frame.minX)
+        snapshot("ai-tray-landscape")
+    }
+
     func testRuntimeSettingsAndMoreActions() {
         let app = launch(mirror:true)
         XCTAssertTrue(app.buttons["runtimeSettings"].waitForExistence(timeout:15))

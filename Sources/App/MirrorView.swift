@@ -2,8 +2,10 @@ import SwiftUI
 
 struct MirrorView: View {
     @ObservedObject var model: AppModel
-    let showSettings: () -> Void, showText: () -> Void, showAI: () -> Void
+    let showSettings: () -> Void, showText: () -> Void
+    @Binding var ai: AITrayPresentation
     @State private var confirmDisconnect = false
+    @State private var aiShortcutRect = CGRect.zero
     private func icon(_ symbol: String, name: String, id: String, width: CGFloat = 42, action: @escaping () -> Void) -> some View {
         Button(action:action) { Image(systemName:symbol).font(.system(size:19,weight:.medium)).frame(width:width,height:42).foregroundStyle(id == "keyboard" && model.keyboardVisible ? Theme.accent : .white).background(Theme.card).clipShape(RoundedRectangle(cornerRadius:10)) }.accessibilityLabel(name).accessibilityIdentifier(id)
     }
@@ -11,7 +13,9 @@ struct MirrorView: View {
     private func home(_ width: CGFloat) -> some View { icon("house",name:"Home",id:"navHome",width:width) { model.key(3) } }
     private func recent(_ width: CGFloat) -> some View { icon("square.on.square",name:L("最近任务","Recents"),id:"navRecent",width:width) { model.key(187) } }
     private func keyboard(_ width: CGFloat) -> some View { icon("keyboard",name:L("虚拟键盘","Virtual keyboard"),id:"keyboard",width:width) { model.toggleKeyboard() }.disabled(model.profile.viewOnly) }
-    private func ai(_ width: CGFloat) -> some View { icon("sparkles",name:L("AI 控制","AI control"),id:"mirrorAIControl",width:width,action:showAI).disabled(model.aiSession == nil) }
+    private func ai(_ width: CGFloat) -> some View { icon("sparkles",name:L("AI 控制","AI control"),id:"mirrorAIControl",width:width) { ai = ai == .expanded ? .collapsed : .expanded } .disabled(model.aiSession == nil)
+            .onGeometryChange(for:CGRect.self,of:{ $0.frame(in:.global) }) { aiShortcutRect=$0 }
+    }
     private func settings(_ width: CGFloat) -> some View { icon("gearshape",name:L("远控设置","Remote settings"),id:"runtimeSettings",width:width,action:showSettings) }
     private var status: some View {
         Text((model.ready ? "● " : "") + model.status + (model.deviceName.isEmpty ? "" : "\n"+model.deviceName))
@@ -23,6 +27,11 @@ struct MirrorView: View {
             if !model.ready { VStack(spacing:10) { ProgressView().tint(Theme.accent); Text(L("正在连接，请在远端允许调试","Connecting · allow debugging on Android")).font(.system(size:11)).foregroundStyle(Theme.muted).multilineTextAlignment(.center) }.padding() }
         }.overlay {
             FloatingTray(model: model, showText: showText, showDisconnect: { confirmDisconnect = true })
+        }.overlay {
+            if ai != .closed && !model.pipActive {
+                AIControlTray(model:model,store:model.aiProviders,access:model.aiControlAccess,
+                              conversationProfile:model.profile.id,shortcutRect:aiShortcutRect,presentation:$ai)
+            }
         }
     }
     var body: some View {

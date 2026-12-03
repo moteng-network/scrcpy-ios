@@ -181,16 +181,17 @@ struct FloatingTray: View {
 }
 
 /// Observe window taps without intercepting buttons or remote touches underneath.
-private struct TrayOutsideTap: UIViewRepresentable {
+struct TrayOutsideTap: UIViewRepresentable {
     var enabled: Bool
     var excluded: [CGRect]
+    var onTouchDown = false
     var outside: () -> Void
     final class Marker: UIView {
         weak var coordinator: Coordinator?
         override func didMoveToWindow(){super.didMoveToWindow();coordinator?.attach(window)}
     }
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
-        var enabled=false,excluded=[CGRect](),outside:(()->Void)?
+        var enabled=false,onTouchDown=false,excluded=[CGRect](),outside:(()->Void)?
         weak var window: UIWindow?
         lazy var tap=UITapGestureRecognizer(target:self,action:#selector(tapped))
         func attach(_ next:UIWindow?){
@@ -200,12 +201,20 @@ private struct TrayOutsideTap: UIViewRepresentable {
         @objc private func tapped(){if enabled { outside?() }}
         func gestureRecognizer(_ gestureRecognizer:UIGestureRecognizer,shouldReceive touch:UITouch)->Bool {
             guard enabled,let window else { return false };let point=touch.location(in:window)
-            return !excluded.contains(where:{$0.contains(point)})
+            guard !excluded.contains(where:{$0.contains(point)}) else { return false }
+            if onTouchDown {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.enabled else { return }
+                    self.outside?()
+                }
+                return false
+            }
+            return true
         }
         func gestureRecognizer(_ gestureRecognizer:UIGestureRecognizer,shouldRecognizeSimultaneouslyWith other:UIGestureRecognizer)->Bool{true}
     }
     func makeCoordinator()->Coordinator{Coordinator()}
     func makeUIView(context:Context)->Marker{let view=Marker();view.isUserInteractionEnabled=false;view.coordinator=context.coordinator;return view}
-    func updateUIView(_ view:Marker,context:Context){context.coordinator.enabled=enabled;context.coordinator.excluded=excluded;context.coordinator.outside=outside;context.coordinator.attach(view.window)}
+    func updateUIView(_ view:Marker,context:Context){context.coordinator.enabled=enabled;context.coordinator.excluded=excluded;context.coordinator.onTouchDown=onTouchDown;context.coordinator.outside=outside;context.coordinator.attach(view.window)}
     static func dismantleUIView(_ view:Marker,coordinator:Coordinator){coordinator.attach(nil)}
 }

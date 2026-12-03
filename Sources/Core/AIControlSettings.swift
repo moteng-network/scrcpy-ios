@@ -2,6 +2,7 @@ import Foundation
 
 public enum AIControlTool: String, CaseIterable, Codable, Identifiable {
     case tap, point, swipe, back, home, text, image, key, rotate, vibrate, display, power
+    case openSettings = "open_settings"
     public var id: String { rawValue }
 
     public var example: String {
@@ -17,6 +18,7 @@ public enum AIControlTool: String, CaseIterable, Codable, Identifiable {
         case .rotate: return #"{"action":"rotate","direction":"left"}"#
         case .vibrate: return #"{"action":"vibrate","durationMs":200}"#
         case .display: return #"{"action":"display","on":true}"#
+        case .openSettings: return #"{"action":"open_settings","page":"storage"}"#
         case .power: return #"{"action":"power"}"#
         }
     }

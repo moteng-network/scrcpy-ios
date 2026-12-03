@@ -141,7 +141,7 @@ private struct AIProviderEditor: View {
 
     var body: some View {
         if let editModel {
-            AIProviderModelEditor(app: model, initial: editModel, save: saveModel, close: { self.editModel = nil })
+            AIProviderModelEditor(app: model, provider: draft, initial: editModel, save: saveModel, close: { self.editModel = nil })
                 .id(editModel.id)
         } else {
             providerForm
@@ -227,7 +227,11 @@ private struct AIProviderEditor: View {
 
 private struct AIProviderModelEditor: View {
     @ObservedObject var app: AppModel
+    let provider: AIProvider
     @State var draft: AIProviderModel
+    @State private var testing: Task<Void, Never>?
+    @State private var testMessage: String?
+    @State private var testSucceeded = false
     @State private var contextSize: String
     @State private var outputLimit: String
     @State private var error: String?
@@ -235,8 +239,9 @@ private struct AIProviderModelEditor: View {
     let close: () -> Void
     let existing: Bool
 
-    init(app: AppModel, initial: AIProviderModel, save: @escaping (AIProviderModel?) throws -> Void, close: @escaping () -> Void) {
+    init(app: AppModel, provider: AIProvider, initial: AIProviderModel, save: @escaping (AIProviderModel?) throws -> Void, close: @escaping () -> Void) {
         self.app = app
+        self.provider = provider
         _draft = State(initialValue: initial)
         _contextSize = State(initialValue: initial.contextSize.map(String.init) ?? "")
         _outputLimit = State(initialValue: initial.outputLimit.map(String.init) ?? "")
@@ -251,6 +256,17 @@ private struct AIProviderModelEditor: View {
                 TextField(L("模型 ID","Model ID"), text: $draft.name)
                     .textInputAutocapitalization(.never).autocorrectionDisabled().padding(12).background(Theme.field)
                     .accessibilityIdentifier("aiModelName")
+                Button {
+                    testConnection()
+                } label: {
+                    Label(testing == nil ? L("测试连接","Test connection") : L("正在测试…","Testing…"),
+                          systemImage: "network")
+                }.buttonStyle(AppButton()).disabled(testing != nil || draft.name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+                    .accessibilityIdentifier("aiModelTest")
+                if let testMessage {
+                    Text(testMessage).font(.footnote).foregroundStyle(testSucceeded ? Theme.accent : .red)
+                        .accessibilityIdentifier("aiModelTestResult")
+                }
                 Toggle(L("支持图像输入","Accepts images"), isOn: $draft.acceptsImages).accessibilityIdentifier("aiModelImages")
                 Picker(L("思考深度","Reasoning effort"), selection: $draft.reasoning) {
                     Text(L("由模型决定","Provider default")).tag(AIReasoningEffort.standard)
@@ -275,6 +291,34 @@ private struct AIProviderModelEditor: View {
                 Button(L("保存","Save")) { apply(draft) }.buttonStyle(AppButton(primary: true)).accessibilityIdentifier("aiModelSave")
             }
         }
+        .onChange(of:draft.name) { _ in testing?.cancel();testMessage=nil }
+        .onDisappear { testing?.cancel() }
+    }
+
+    private func testConnection() {
+        guard testing == nil else { return }
+        var configuration = provider
+        var model = AIProviderModel(name:draft.name)
+        model.outputLimit = 256
+        do {
+            model = try model.validated()
+            configuration.models = [model]
+            testMessage = nil
+            testing = Task {
+                defer { testing=nil }
+                do {
+                    _ = try await AIModelClient.send(provider: configuration, model:model.name,
+                        system:"This is an API connectivity check.", text:"Reply with OK.")
+                    try Task.checkCancellation()
+                    testSucceeded=true
+                    testMessage=L("连接成功，模型已回复。","Connected. The model responded.")
+                } catch {
+                    if Task.isCancelled { return }
+                    testSucceeded=false
+                    testMessage=aiErrorMessage(error)
+                }
+            }
+        } catch { testSucceeded=false;testMessage=aiErrorMessage(error) }
     }
 
     private func apply(_ value: AIProviderModel?) {

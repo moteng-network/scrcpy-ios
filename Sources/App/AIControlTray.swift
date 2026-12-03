@@ -1,14 +1,34 @@
 import SwiftUI
 import ScrcpyCore
 
+enum AITrayPresentation { case closed, expanded, collapsed }
+
 struct AIControlTray: View {
     @ObservedObject var model: AppModel
     @ObservedObject var store: AIProviderStore
     @ObservedObject var access: AIControlAccess
     let conversationProfile: UUID
-    let compact: Bool
-    let historyHeight: CGFloat
-    let close: () -> Void
+    let shortcutRect: CGRect
+    @Binding var presentation: AITrayPresentation
+    @AppStorage("ai.tray.pinned") private var pinned = true
+    @AppStorage("ai.tray.x") private var savedX = 0.5
+    @AppStorage("ai.tray.y") private var savedY = 1.0
+    @AppStorage("ai.tray.width") private var savedWidth = 0.0
+    @AppStorage("ai.tray.height") private var savedHeight = 0.0
+    @AppStorage("ai.tray.right") private var rightEdge = true
+    @AppStorage("ai.tray.barY") private var savedBarY = 0.78
+    @Namespace private var traySpace
+    @State private var viewport = CGSize.zero
+    @State private var measuredHeight: CGFloat = 92
+    @GestureState private var moveDelta = CGSize.zero
+    @State private var resizeStart: CGRect?
+    @State private var resizeDelta = CGSize.zero
+    @State private var barStart: CGFloat?
+    @State private var barTop: CGFloat?
+    private let barSize = CGSize(width: 24,height: 48)
+    private let margin: CGFloat = 8
+
+    private var compact: Bool { viewport.width < 550 || viewport.height < 550 }
     @Environment(\.scenePhase) private var scenePhase
     @FocusState private var editing: Bool
     @State private var instruction = ""
@@ -34,37 +54,44 @@ struct AIControlTray: View {
     @AppStorage("ai.voice.language") private var voiceLanguage = Locale.preferredLanguages.first ?? "en-US"
 
     var body: some View {
-        VStack(spacing: 7) {
-            if access.unlocked {
-                if !turns.isEmpty { history }
-                if store.configuration.selection == nil {
-                    Button(L("配置模型","Configure model")) { providers = true }.buttonStyle(AppButton())
-                } else {
-                    composer
+        GeometryReader { geometry in
+            let size = geometry.size
+            let bounds = windowRect(in: size)
+            let maximumHeight = max(1, size.height - 2 * margin)
+            let height = resizeStart != nil || savedHeight > 0 ? bounds.height : nil
+            let historyHeight = max(0, min(280, (height ?? min(maximumHeight, size.height * 0.56)) - 116))
+            ZStack(alignment:.topLeading) {
+                VStack(spacing:0) {
+                    windowHeader(in:size)
+                    contents(historyHeight:historyHeight)
+                    if height != nil { Spacer(minLength:0) }
                 }
-                if voiceMode { voiceControls }
-                if (editing || voiceMode), let choice=store.configuration.selection,
-                   let provider=store.configuration.provider(for:choice) {
-                    HStack(spacing:6) {
-                        Text(L("任务和界面内容将发送给 ","The task and screen content are sent to ") + provider.name)
-                            .font(.caption2).foregroundStyle(Theme.muted)
-                        Spacer(minLength:0)
-                        if turns.isEmpty { options }
-                    }
-                }
-            } else {
-                paywall
+                .padding(.horizontal,8).padding(.bottom,16)
+                .frame(width:bounds.width,height:height,alignment:.top)
+                .background(Theme.card.opacity(observing && !editing ? 0.66 : 0.97), in:RoundedRectangle(cornerRadius:14))
+                .contentShape(Rectangle())
+                .overlay(alignment:.bottomTrailing) { resizeGrip(in:size) }
+                .clipShape(RoundedRectangle(cornerRadius:14))
+                .onGeometryChange(for:CGFloat.self,of:{ $0.size.height }) { measuredHeight=$0 }
+                .offset(x:bounds.minX,y:bounds.minY)
+                .opacity(presentation == .expanded ? 1 : 0)
+                .allowsHitTesting(presentation == .expanded)
+                .accessibilityElement(children:.contain)
+                .accessibilityHidden(presentation != .expanded)
+                .accessibilityIdentifier("aiTray")
+                if presentation == .collapsed { edgeBar(in:size) }
             }
-            if !status.isEmpty {
-                Text(status).font(.caption).lineLimit(historyExpanded ? 3 : 2)
-                    .foregroundStyle(Theme.muted).frame(maxWidth:.infinity,alignment:.leading)
-                    .accessibilityIdentifier("aiTaskStatus")
-            }
+            .frame(width:size.width,height:size.height,alignment:.topLeading)
+            .background(TrayOutsideTap(
+                enabled:presentation == .expanded && !pinned && !providers && !confirmClear && !showingApproval,
+                excluded:[bounds.offsetBy(dx:geometry.frame(in:.global).minX,dy:geometry.frame(in:.global).minY),shortcutRect],
+                onTouchDown:true
+            ) { presentation = .collapsed }.allowsHitTesting(false))
+            .onAppear { viewport=size }
+            .onChange(of:size) { viewport=$0 }
         }
-        .padding(8)
-        .background(Theme.card.opacity(observing && !editing ? 0.66 : 0.97), in: RoundedRectangle(cornerRadius:16))
-        .overlay { RoundedRectangle(cornerRadius:16).strokeBorder(Color.white.opacity(0.14)).allowsHitTesting(false) }
-        .accessibilityIdentifier("aiTray")
+        .coordinateSpace(name:traySpace)
+        .transaction { $0.disablesAnimations=true }
         .task {
             turns = AITrayHistory.load(profile: conversationProfile)
             await access.refresh()
@@ -86,7 +113,122 @@ struct AIControlTray: View {
             Button(L("拒绝","Deny"), role: .cancel) { resolveApproval(false) }
         } message: { item in Text(item.message) }
         .onDisappear { stop(); voice.cancel() }
+        .onChange(of: presentation) { if $0 == .collapsed { editing=false; voice.cancel(); voiceMode=false } }
         .onChange(of: scenePhase) { if $0 == .background { stop(); voice.cancel(); voiceMode=false } }
+    }
+
+    private func contents(historyHeight: CGFloat) -> some View {
+        VStack(spacing: 7) {
+            if access.unlocked {
+                if !turns.isEmpty { history(height:historyHeight) }
+                if store.configuration.selection == nil {
+                    Button(L("配置模型","Configure model")) { providers = true }.buttonStyle(AppButton())
+                } else {
+                    composer
+                }
+                if voiceMode { voiceControls }
+                if (editing || voiceMode), let choice=store.configuration.selection,
+                   let provider=store.configuration.provider(for:choice) {
+                    HStack(spacing:6) {
+                        Text(L("任务和界面内容将发送给 ","The task and screen content are sent to ") + provider.name)
+                            .font(.caption2).foregroundStyle(Theme.muted)
+                        Spacer(minLength:0)
+                    }
+                }
+            } else {
+                paywall
+            }
+            if !status.isEmpty {
+                Text(status).font(.caption).lineLimit(historyExpanded ? 3 : 2)
+                    .foregroundStyle(Theme.muted).frame(maxWidth:.infinity,alignment:.leading)
+                    .accessibilityIdentifier("aiTaskStatus")
+            }
+        }
+    }
+
+    private func windowRect(in size: CGSize, moving: CGSize? = nil) -> CGRect {
+        let maxWidth = max(1,size.width-2*margin), maxHeight = max(1,size.height-2*margin)
+        let width = min(maxWidth, max(220,resizeStart.map { $0.width + resizeDelta.width } ?? (savedWidth > 0 ? savedWidth : 560)))
+        let baseHeight = savedHeight > 0 ? CGFloat(savedHeight) : measuredHeight
+        let requestedHeight = resizeStart.map { $0.height + resizeDelta.height } ?? baseHeight
+        let height = min(maxHeight,resizeStart != nil || savedHeight > 0 ? max(access.unlocked ? 156 : 216,requestedHeight) : requestedHeight)
+        let travelX=max(0,maxWidth-width), travelY=max(0,maxHeight-height)
+        let delta=moving ?? moveDelta
+        let x=(resizeStart?.minX ?? (margin+CGFloat(savedX)*travelX))+delta.width
+        let y=(resizeStart?.minY ?? (margin+CGFloat(savedY)*travelY))+delta.height
+        return CGRect(x:min(margin+travelX,max(margin,x)),y:min(margin+travelY,max(margin,y)),width:width,height:height)
+    }
+
+    private func saveOrigin(_ frame: CGRect, in size: CGSize) {
+        let travelX=size.width-2*margin-frame.width, travelY=size.height-2*margin-frame.height
+        if travelX > 0 { savedX=Double((frame.minX-margin)/travelX) }
+        if travelY > 0 { savedY=Double((frame.minY-margin)/travelY) }
+    }
+
+    private func windowHeader(in size: CGSize) -> some View {
+        HStack(spacing:0) {
+            HStack(spacing:6) {
+                Image(systemName:"line.3.horizontal")
+                Image(systemName:"sparkles").font(.caption)
+                Spacer(minLength:0)
+            }
+            .foregroundStyle(Theme.muted).padding(.leading,4).frame(height:34).contentShape(Rectangle())
+            .highPriorityGesture(DragGesture(minimumDistance:4,coordinateSpace:.named(traySpace))
+                .updating($moveDelta) { value,delta,_ in delta=value.translation }
+                .onEnded { saveOrigin(windowRect(in:size,moving:$0.translation),in:size) })
+            .accessibilityElement(children:.ignore)
+            .accessibilityLabel(L("移动 AI 浮层","Move AI tray"))
+            .accessibilityIdentifier("aiTrayDrag")
+            options
+            Button { pinned.toggle() } label: {
+                Image(systemName:pinned ? "pin.fill" : "pin")
+                    .foregroundStyle(pinned ? Theme.accent : Theme.muted).frame(width:36,height:34)
+            }.buttonStyle(.plain)
+                .accessibilityLabel(pinned ? L("取消钉住","Unpin AI tray") : L("钉住","Pin AI tray"))
+                .accessibilityIdentifier("aiTrayPin")
+        }
+    }
+
+    private func resizeGrip(in size: CGSize) -> some View {
+        Image(systemName:"arrow.up.left.and.arrow.down.right")
+            .font(.system(size:10,weight:.semibold)).foregroundStyle(Theme.muted)
+            .frame(width:32,height:26,alignment:.bottomTrailing).padding([.bottom,.trailing],4)
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance:3,coordinateSpace:.named(traySpace))
+                .onChanged { value in
+                    if resizeStart == nil { resizeStart=windowRect(in:size) }
+                    resizeDelta=value.translation
+                }.onEnded { value in
+                    resizeDelta=value.translation
+                    let frame=windowRect(in:size)
+                    savedWidth=Double(frame.width); savedHeight=Double(frame.height)
+                    saveOrigin(frame,in:size); resizeStart=nil; resizeDelta = .zero
+                })
+            .accessibilityLabel(L("调整 AI 浮层大小","Resize AI tray"))
+            .accessibilityIdentifier("aiTrayResize")
+    }
+
+    private func edgeBar(in size: CGSize) -> some View {
+        let travel=max(0,size.height-barSize.height)
+        let y=barTop ?? CGFloat(savedBarY)*travel
+        return Button { presentation = .expanded } label: {
+            Image(systemName:"sparkles")
+                .font(.system(size:12,weight:.bold)).foregroundStyle(Color(red:0.76,green:0.95,blue:0.88))
+                .frame(width:barSize.width,height:barSize.height)
+                .background(Color(red:0.16,green:0.27,blue:0.29),in:RoundedRectangle(cornerRadius:8))
+        }.buttonStyle(.plain).accessibilityLabel(L("展开 AI 浮层","Expand AI tray"))
+            .accessibilityIdentifier("aiTrayExpand")
+            .highPriorityGesture(DragGesture(minimumDistance:6,coordinateSpace:.named(traySpace))
+                .onChanged { value in
+                    if barStart == nil { barStart=y }
+                    barTop=min(travel,max(0,(barStart ?? y)+value.translation.height))
+                    if value.location.x < size.width*0.35 { rightEdge=false }
+                    else if value.location.x > size.width*0.65 { rightEdge=true }
+                }.onEnded { value in
+                    if travel > 0 { savedBarY=Double(min(travel,max(0,(barStart ?? y)+value.translation.height))/travel) }
+                    barTop=nil;barStart=nil
+                })
+            .offset(x:rightEdge ? max(0,size.width-barSize.width) : 0,y:y)
     }
 
     private var composer: some View {
@@ -124,7 +266,7 @@ struct AIControlTray: View {
             !voice.busy && !voice.recording
     }
 
-    private var history: some View {
+    private func history(height: CGFloat) -> some View {
         VStack(alignment:.leading,spacing:5) {
             HStack(spacing:6) {
                 Button {
@@ -135,7 +277,6 @@ struct AIControlTray: View {
                         .font(.caption.weight(.semibold))
                 }.buttonStyle(.plain).accessibilityIdentifier("aiHistory")
                 Spacer(minLength:0)
-                options
             }
             if historyExpanded {
                 ScrollViewReader { scroll in
@@ -143,7 +284,7 @@ struct AIControlTray: View {
                         LazyVStack(alignment:.leading, spacing:9) {
                             ForEach(turns) { turn in historyRow(turn).id(turn.id) }
                         }
-                    }.frame(height:historyHeight)
+                    }.frame(height:height)
                     .onAppear { if let last=turns.last { scroll.scrollTo(last.id,anchor:.bottom) } }
                     .onChange(of:turns.count) { _ in if let last=turns.last { scroll.scrollTo(last.id,anchor:.bottom) } }
                 }
@@ -231,7 +372,8 @@ struct AIControlTray: View {
         if !turns.isEmpty {
             Button(L("清除历史","Clear history"),role:.destructive) { confirmClear=true }.disabled(running != nil)
         }
-        Button(L("关闭浮层","Close tray")) { close() }
+        Button(L("收起浮层","Collapse tray")) { presentation = .collapsed }
+        Button(L("关闭浮层","Close tray")) { presentation = .closed }
     }
 
     @ViewBuilder private var languages: some View {
@@ -357,6 +499,7 @@ struct AIControlTray: View {
         if enabled.contains(.vibrate) { catalog += "\nvibrate durationMs must be 50–500." }
         if enabled.contains(.display) { catalog += "\ndisplay on=true wakes Android; on=false turns off only the physical display." }
         if enabled.contains(.power) { catalog += "\npower briefly presses Android's power button and toggles sleep." }
+        if enabled.contains(.openSettings) { catalog += "\nopen_settings page is main or storage. It opens Android system settings directly." }
         var tools: [String: (AIMCPServer, AIMCPTool)] = [:]
         var index = 1
         for server in settings.servers where server.enabled {
@@ -371,17 +514,23 @@ struct AIControlTray: View {
         var connections: [UUID: AIMCPClient.Connection] = [:]
         defer { for connection in connections.values { connection.close() } }
         var progress = turn.progress
+        var navigationAttempts: [String:Int] = [:]
         while progress.step <= 20 {
             try check(session)
             status = L("正在读取远端界面…","Reading the Android screen…")
             let width = model.videoWidth, height = model.videoHeight
-            let nodes = await Task.detached {
-                (try? AIControlHierarchy.parse(session.readControlHierarchy())) ?? []
+            let (wakefulness,nodes) = await Task.detached {
+                let state=(try? session.controlWakefulness()) ?? "Unknown"
+                let nodes: [AIControlNode]
+                if state == "Asleep" || state == "Dozing" { nodes=[] }
+                else { nodes=(try? AIControlHierarchy.parse(session.readControlHierarchy())) ?? [] }
+                return (state,nodes)
             }.value
             try check(session)
+            let asleep = wakefulness == "Asleep" || wakefulness == "Dozing"
             let renderer = model.renderer
             var jpeg: Data?
-            if imageAllowed && (progress.wantsImage || nodes.isEmpty) {
+            if imageAllowed && !asleep && (progress.wantsImage || nodes.isEmpty) {
                 jpeg = await Task.detached { renderer.latestJPEG() }.value
                 if width != model.videoWidth || height != model.videoHeight { continue }
             }
@@ -390,7 +539,7 @@ struct AIControlTray: View {
                 ? "The previous action may have executed. Observe the current screen before repeating it."
                 : progress.toolResult
             let currentTask = "Task: \(turn.instruction)\(skillPrompt)"
-            let observation = "\nAvailable actions:\n\(catalog)\nImages enabled: \(imageAllowed)\nRecent actions: \(progress.actions.suffix(5).joined(separator: ", "))\nLatest tool result: \(previousResult)\nUI nodes: "
+            let observation = "\nAvailable actions:\n\(catalog)\nWakefulness: \(wakefulness)\nPhysical display off was requested by the app: \(model.remoteScreenOff)\nFrame attached: \(jpeg != nil)\nImages enabled: \(imageAllowed)\nRecent actions: \(progress.actions.suffix(5).joined(separator: ", "))\nLatest tool result: \(previousResult)\nUI nodes: "
             let remaining = AIObservationBudget.availableBytes(prefix: currentTask + observation,
                 system: AIControlMove.instructions, model: modelOptions, sendsImage: jpeg != nil)
             let context = conversation.utf8.count <= remaining / 3 ? conversation : ""
@@ -403,20 +552,40 @@ struct AIControlTray: View {
                 system: AIControlMove.instructions, text: prompt, jpeg: jpeg)
             let move = try AIControlMove.parse(reply)
             try check(session)
-            if width != model.videoWidth || height != model.videoHeight {
+            if [.tap,.point,.swipe].contains(move.action) && (width != model.videoWidth || height != model.videoHeight) {
                 progress.step += 1
                 update(turn.id) { $0.progress=progress }
                 continue
             }
             if let tool = AIControlTool(rawValue: move.action.rawValue),
                !enabled.contains(tool) { throw AIControlFailure.toolDisabled }
+            if [.tap,.point,.swipe,.text,.openSettings].contains(move.action) {
+                let target=[move.node,move.x,move.y,move.toX,move.toY].map { String($0 ?? -1) }.joined(separator:",")
+                let nodeKey=nodes.map { "\($0.resource):\($0.text):\($0.x):\($0.y)" }.joined(separator:"|")
+                let key=move.action.rawValue+target+(move.text ?? "")+(move.page ?? "")+"\n"+nodeKey
+                let count=navigationAttempts[key,default:0]
+                navigationAttempts[key]=count+1
+                if count>=2 {
+                    if count>=3 { throw AIControlFailure.stalled }
+                    progress.step += 1
+                    progress.toolResult="The same navigation action was blocked because it already tried twice on this unchanged UI. Choose a different visible route or finish with the blocker."
+                    update(turn.id) { $0.progress=progress }
+                    continue
+                }
+            }
             var activity=describe(move,nodes:nodes,tools:tools)
             if let activity { status=L("正在","Running: ") + activity }
             progress.step += 1
             progress.wantsImage = false
             progress.actionPending = true
             progress.toolResult = ""
-            progress.actions.append(move.action.rawValue)
+            let actionRecord: String
+            switch move.action {
+            case .display: actionRecord = move.on == true ? "display(on)" : "display(off)"
+            case .openSettings: actionRecord = "open_settings(" + (move.page == "storage" ? "storage" : "main") + ")"
+            default: actionRecord = move.action.rawValue
+            }
+            progress.actions.append(actionRecord)
             if progress.actions.count>5 { progress.actions.removeFirst() }
             update(turn.id) { $0.progress=progress }
             switch move.action {
@@ -448,8 +617,18 @@ struct AIControlTray: View {
             case .display:
                 guard let on = move.on else { throw AIControlFailure.unreadable }
                 model.setRemoteScreen(on: on)
+                progress.toolResult = on ? "Display-on command sent." : "Display-off command sent."
             case .power:
                 model.pressRemotePowerKey()
+                progress.toolResult = "One power-key press sent. Check wakefulness before any next action."
+            case .openSettings:
+                guard let page=move.page,["main","storage"].contains(page) else { throw AIControlFailure.invalidAction }
+                do { try await Task.detached { try session.openControlSettings(storage:page=="storage") }.value }
+                catch {
+                    try check(session)
+                    activity=L("设置页面无法打开","Settings page unavailable")
+                    progress.toolResult="This Android build could not open that Settings page directly. Use a different route."
+                }
             case .vibrate:
                 guard let duration = move.durationMs else { throw AIControlFailure.unreadable }
                 do { try await Task.detached { try session.vibrateForAI(milliseconds: duration) }.value }
@@ -499,7 +678,13 @@ struct AIControlTray: View {
                 $0.progress=progress
                 if let activity { $0.activity.append(activity) }
             }
-            if !progress.wantsImage { try await Task.sleep(nanoseconds: 400_000_000) }
+            if asleep && (move.action == .power || move.action == .display && move.on == true) {
+                for _ in 0..<5 {
+                    try await Task.sleep(nanoseconds:400_000_000)
+                    try check(session)
+                    if await Task.detached(operation:{ (try? session.controlWakefulness()) == "Awake" }).value { break }
+                }
+            } else if !progress.wantsImage { try await Task.sleep(nanoseconds: 400_000_000) }
         }
         throw AIControlFailure.tooManySteps
     }
@@ -526,6 +711,7 @@ struct AIControlTray: View {
         case .rotate: return move.direction=="right" ? L("向右旋转","Rotate right") : L("向左旋转","Rotate left")
         case .display: return move.on==true ? L("发送亮屏指令","Send a wake-screen command") : L("发送息屏指令","Send a screen-off command")
         case .power: return L("短按远端电源键","Press the remote power button")
+        case .openSettings: return move.page=="storage" ? L("打开存储设置","Open Storage settings") : L("打开系统设置","Open system settings")
         case .vibrate: return L("请求远端震动","Request remote vibration")
         case .image: return L("读取投屏画面","Read a video frame")
         case .mcp:
@@ -568,7 +754,9 @@ struct AIControlTray: View {
     private func taskError(_ error: Error) -> String {
         switch error as? AIControlFailure {
         case .disconnected: return L("远控已断开，任务停止。","The remote session ended. Task stopped.")
-        case .unreadable: return L("无法读取界面或模型动作。","Could not read the screen or the model’s action.")
+        case .unreadable: return L("当前界面无法完成这个动作。","The current screen could not be used for this action.")
+        case .invalidAction: return L("模型没有返回有效的操作。","The model did not return a valid action.")
+        case .stalled: return L("界面没有变化，已停止重复操作。","The screen did not change. Repeated actions were stopped.")
         case .imageUnavailable: return L("界面信息不足，当前模型或连接无法提供图像。","More screen detail is needed, but image input is unavailable.")
         case .tooManySteps: return L("已达到单次任务的步数上限。","The task reached its step limit.")
         case .toolDisabled: return L("模型请求了未启用的工具。","The model requested a disabled tool.")

@@ -110,24 +110,12 @@ struct RootView: View {
     @State private var profiles = false
     @State private var save = false
     @State private var runtime = false
-    @State private var ai = false
+    @State private var ai: AITrayPresentation = .closed
     @State private var text = false
     @State private var pairing = false
     var body: some View {
         Group {
-            if model.active { MirrorView(model:model,showSettings:{runtime=true},showText:{text=true}, showAI:{ ai.toggle() })
-                .overlay(alignment:.bottom) {
-                    if ai && !model.pipActive {
-                        GeometryReader { geometry in
-                            let landscape = geometry.size.width > geometry.size.height
-                            AIControlTray(model:model,store:model.aiProviders,access:model.aiControlAccess,conversationProfile:model.profile.id,
-                                          compact:geometry.size.width < 550 || geometry.size.height < 550,
-                                          historyHeight:min(240, geometry.size.height * 0.33), close:{ ai=false })
-                                .frame(maxWidth:560).padding(.horizontal,8).padding(.bottom,landscape ? 12 : 56)
-                                .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.bottom)
-                        }
-                    }
-                } }
+            if model.active { MirrorView(model:model,showSettings:{runtime=true},showText:{text=true},ai:$ai) }
             else { form }
         }
         .background(Theme.background.ignoresSafeArea()).foregroundStyle(.white)
@@ -135,10 +123,10 @@ struct RootView: View {
         .fullScreenCover(isPresented:$appSettings) { ApplicationSettings(model:model) }
         .sheet(isPresented:$profiles) { ProfilePicker(model:model).presentationDetents([.medium,.large]) }
         .sheet(isPresented:$save) { SaveProfile(model:model).presentationDetents([.height(290),.medium]) }
-        .fullScreenCover(isPresented:$runtime) { RuntimeSettings(model:model,showAI:{ runtime=false; ai=true }) }
+        .fullScreenCover(isPresented:$runtime) { RuntimeSettings(model:model,showAI:{ runtime=false; ai = .expanded }) }
         .sheet(isPresented:$pairing) { PairingView(model:model).presentationDetents([.large]) }
         .sheet(isPresented:$text) { TextEditorSheet(model:model).presentationDetents([.medium,.large]) }
-        .onChange(of:model.active) { if !$0 { runtime=false; text=false; ai=false } }
+        .onChange(of:model.active) { if !$0 { runtime=false; text=false; ai = .closed } }
         .onChange(of:model.profile.id) { _ in if !model.active && !model.profile.name.isEmpty { proxyExpanded=model.profile.proxy.enabled } }
         .onAppear { proxyExpanded=model.profile.proxy.enabled }
         .onChange(of:model.host) { _ in showLocalIPs=false }

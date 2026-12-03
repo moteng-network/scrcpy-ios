@@ -76,7 +76,7 @@ private final class ProfileStore {
             #if DEBUG
             if CommandLine.arguments.contains("--ui-test-reset") {
                 try? FileManager.default.removeItem(at:store.file)
-                for key in UserDefaults.standard.dictionaryRepresentation().keys where key.hasPrefix("controls.tray.") || key.hasPrefix("controls.map.") {
+                for key in UserDefaults.standard.dictionaryRepresentation().keys where key.hasPrefix("controls.tray.") || key.hasPrefix("controls.map.") || key.hasPrefix("ai.tray.") {
                     UserDefaults.standard.removeObject(forKey:key)
                 }
             }

@@ -95,6 +95,21 @@ final class AIProviderTests: XCTestCase {
         XCTAssertEqual(AdbService.pairedEndpoint(in:[pairing,match],guid:nil,host:host,pairingPort:5000),match)
     }
 
+    func testPowerAndStorageActionsDoNotRequireAUIElement() throws {
+        let wake = try AIControlMove.parse(#"{"action":"display","on":true}"#)
+        XCTAssertEqual(wake.action,.display)
+        XCTAssertEqual(wake.on,true)
+        XCTAssertNil(wake.node)
+        XCTAssertEqual(try AIControlMove.parse(#"{"action":"power"}"#).action,.power)
+        let storage = try AIControlMove.parse(AIControlTool.openSettings.example)
+        XCTAssertEqual(storage.action,.openSettings)
+        XCTAssertEqual(storage.page,"storage")
+        XCTAssertTrue(AIControlSettings().allows(.openSettings))
+        XCTAssertThrowsError(try AIControlMove.parse("Looking for Storage")) { error in
+            guard case AIControlFailure.invalidAction = error else { return XCTFail("Unexpected error: \(error)") }
+        }
+    }
+
     func testObservationBudgetPreservesWholeUIElements() throws {
         let title = String(repeating: "a", count: 120)
         let xml = "<hierarchy>" + (1...60).map { "<node text=\"\($0) \(title)\" bounds=\"[0,0][100,100]\"/>" }.joined() + "</hierarchy>"

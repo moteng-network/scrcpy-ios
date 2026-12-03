@@ -47,6 +47,19 @@ public final class ScrcpySession {
     }
     private var active: Bool { lock.withValue { !closing } }
 
+    public func controlWakefulness() throws -> String {
+        let data = try controlShell("dumpsys power 2>/dev/null | grep 'mWakefulness='", limit: 1024)
+        let value = String(decoding:data,as:UTF8.self).split(whereSeparator:\.isNewline).first?
+            .split(separator:"=").last?.trimmingCharacters(in:.whitespacesAndNewlines)
+        return ["Awake","Asleep","Dozing","Dreaming"].first { $0 == value } ?? "Unknown"
+    }
+
+    public func openControlSettings(storage: Bool) throws {
+        let action = storage ? "android.settings.INTERNAL_STORAGE_SETTINGS" : "android.settings.SETTINGS"
+        let output = try controlShell("am start -W -a " + action, limit: 4096)
+        guard String(decoding:output,as:UTF8.self).contains("Status: ok") else { throw AIControlFailure.toolFailed }
+    }
+
     public func readControlHierarchy() throws -> Data {
         let path = "/data/local/tmp/scrcpy-ios-ui-\(id)-\(UUID().uuidString).xml"
         let command = "trap 'rm -f \(path)' EXIT; trap 'exit' HUP INT TERM; uiautomator dump \(path) >/dev/null 2>&1 && cat \(path)"

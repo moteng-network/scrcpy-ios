@@ -16,6 +16,7 @@ extension AIControlTool {
         case .rotate: return L("向左 / 向右旋转","Rotate left / right")
         case .vibrate: return L("远端震动","Vibrate Android")
         case .display: return L("远端息屏 / 亮屏","Turn Android display off / on")
+        case .openSettings: return L("打开 Android 设置","Open Android Settings")
         case .power: return L("短按远端电源键","Press Android power button")
         }
     }
