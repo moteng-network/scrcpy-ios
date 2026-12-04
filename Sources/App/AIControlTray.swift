@@ -32,11 +32,12 @@ struct AIControlTray: View {
     private var displayedTurn: AITrayTurn? { turns.first { $0.id == previewTurn } ?? turns.last }
     private var displayedFailure: AITrayTurn? { displayedTurn.flatMap { $0.phase == .failed ? $0 : nil } }
     @Environment(\.scenePhase) private var scenePhase
-    @FocusState private var editing: Bool
+    @State private var editing = false
     @State private var instruction = ""
     @State private var status = ""
     @State private var running: Task<Void, Never>?
     @State private var activeTurn: UUID?
+    @State private var queuedResume: UUID?
     @State private var previewTurn: UUID?
     @State private var book = AITrayBook()
     @State private var managingConversations = false
@@ -150,6 +151,7 @@ struct AIControlTray: View {
         } message: { item in Text(item.message) }
         .onDisappear { stop(); voice.cancel() }
         .onChange(of: presentation) { if $0 == .collapsed { editing=false; voice.cancel(); voiceMode=false } }
+        .onChange(of: instruction) { if !$0.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty { queuedResume=nil } }
         .onChange(of: scenePhase) { if $0 == .background { stop(); voice.cancel(); voiceMode=false } }
     }
 
@@ -318,13 +320,17 @@ struct AIControlTray: View {
     }
 
     private var composer: some View {
-        HStack(alignment:.bottom,spacing:6) {
+        let placeholder = resumableTurn == nil ? L("输入 AI 指令","Ask AI to control Android") : L("继续上次任务，或输入新指令","Resume the task or enter a new command")
+        let sendLabel = resumableTurn == nil ? L("发送","Send") : L("继续","Resume")
+        return HStack(alignment:.bottom,spacing:6) {
             HStack(alignment:.bottom,spacing:4) {
-                TextField(L("输入 AI 指令","Ask AI to control Android"),text:$instruction,axis:.vertical)
-                    .lineLimit(1...4).font(.system(size:15)).focused($editing)
-                    .textInputAutocapitalization(.sentences).accessibilityIdentifier("aiTask")
-                    .disabled(running != nil)
-                    .padding(.vertical,10)
+                AIInstructionField(text:$instruction,editing:$editing,placeholder:placeholder,enabled:activeTurn == nil,submit:submitComposer)
+                    .overlay(alignment:.topLeading) {
+                        if instruction.isEmpty {
+                            Text(placeholder).font(.system(size:15)).foregroundStyle(Theme.muted).lineLimit(1)
+                                .padding(.top,10).allowsHitTesting(false).accessibilityHidden(true)
+                        }
+                    }
                 if AIVoiceInput.supported {
                     icon(voice.recording ? "stop.circle" : "mic",
                          voice.recording ? L("结束录音","Finish recording") : L("语音输入","Voice input"),
@@ -335,16 +341,34 @@ struct AIControlTray: View {
             }
             .padding(.leading,10).background(Theme.field.opacity(observing && !editing ? 0.7 : 1),
                                                in:RoundedRectangle(cornerRadius:10))
-            if running != nil {
+            if activeTurn != nil {
                 icon("stop.fill",L("停止","Stop"),id:"aiTaskStop",action:stop)
                     .background(Theme.field,in:RoundedRectangle(cornerRadius:10))
             } else {
-                icon("arrow.up",L("发送","Send"),id:"aiTaskStart") { send() }
+                icon("arrow.up",sendLabel,id:"aiTaskStart",action:submitComposer)
                     .background(Theme.accent.opacity(0.22),in:RoundedRectangle(cornerRadius:10))
-                    .disabled(!canSend || instruction.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+                    .disabled(!canSubmitComposer)
                     .contextMenu { settingsActions }
             }
         }
+    }
+
+    private var draft: String { instruction.trimmingCharacters(in:.whitespacesAndNewlines) }
+
+    private var resumableTurn: AITrayTurn? {
+        guard draft.isEmpty,let last=turns.last,last.phase == .stopped else { return nil }
+        return last
+    }
+
+    private var canSubmitComposer: Bool {
+        if canSend { return !draft.isEmpty || resumableTurn != nil }
+        return running != nil && activeTurn == nil && queuedResume == nil && resumableTurn != nil
+    }
+
+    @MainActor private func submitComposer() {
+        guard canSubmitComposer else { return }
+        if running != nil { queuedResume=resumableTurn?.id;return }
+        send(retrying:resumableTurn?.id)
     }
 
     private var canSend: Bool {
@@ -536,6 +560,7 @@ struct AIControlTray: View {
     }
 
     @MainActor private func stop() {
+        queuedResume=nil
         running?.cancel()
         resolveApproval(false)
         if let id=activeTurn {
@@ -556,12 +581,12 @@ struct AIControlTray: View {
               let provider=store.configuration.provider(for:choice) else { return }
         let turn:AITrayTurn
         if let retrying {
-            guard let failure=turns.first(where:{$0.id==retrying && $0.phase == .failed}) else { return }
-            if failure.progress.step>stepLimit {editingLimit=true;return}
-            turn=failure
+            guard let previous=turns.first(where:{$0.id==retrying && ($0.phase == .failed || $0.phase == .stopped)}) else { return }
+            if previous.progress.step>stepLimit {editing=false;editingLimit=true;return}
+            turn=previous
             update(turn.id) { $0.phase = .running; $0.outcome="";$0.limited=nil;$0.finishedAt=nil }
         } else {
-            let text=instruction.trimmingCharacters(in:.whitespacesAndNewlines)
+            let text=draft
             guard !text.isEmpty, text.utf8.count <= 8192 else {
                 status=L("任务文字最多 8 KB。","Task text must not exceed 8 KB.");return
             }
@@ -583,7 +608,14 @@ struct AIControlTray: View {
         let conversation=AITrayHistory.recentContext(turns,excluding:turn.id)
         running=Task {
             session.keepScreenOnForAI(true)
-            defer { session.keepScreenOnForAI(false);running=nil }
+            defer {
+                session.keepScreenOnForAI(false)
+                running=nil
+                if let resume=queuedResume {
+                    queuedResume=nil
+                    if draft.isEmpty { send(retrying:resume) }
+                }
+            }
             do {
                 let text=try await run(turn,using:choice,provider:provider,session:session,settings:configuration,skill:skill,conversation:conversation,sessionID:sessionID)
                 finish(turn.id,phase:.completed,text:text)
@@ -650,6 +682,7 @@ struct AIControlTray: View {
         defer { for connection in connections.values { connection.close() } }
         var progress = turn.progress
         var navigationAttempts: [String:Int] = [:]
+        var wakePending=false
         observe: while true {
             try check(session)
             let limit=stepLimit
@@ -714,6 +747,11 @@ struct AIControlTray: View {
                 let liveLimit=stepLimit
                 guard progress.step<=liveLimit else { throw AIControlFailure.tooManySteps(liveLimit) }
                 try check(session)
+                let touchAfterWake=wakePending && [.tap,.point,.swipe].contains(move.action)
+                if touchAfterWake {
+                    try await waitForInteractiveDisplay(session)
+                    wakePending=false
+                }
                 if [.tap,.point,.swipe].contains(move.action) && (width != model.videoWidth || height != model.videoHeight) {
                     progress.step += 1
                     update(turn.id) { $0.progress=progress }
@@ -796,7 +834,11 @@ struct AIControlTray: View {
                     try session.paste(text)
                 case .point, .swipe:
                     guard move.action == .swipe || jpeg != nil else { throw AIControlFailure.unreadable }
-                    try await gesture(move, width: width, height: height, session: session)
+                    if touchAfterWake,move.action == .swipe,let x=move.x,let y=move.y,let toX=move.toX,let toY=move.toY {
+                        try await Task.detached { try session.swipeOnDevice(x:x,y:y,toX:toX,toY:toY,landscape:width>height) }.value
+                    } else {
+                        try await gesture(move,width:width,height:height,session:session)
+                    }
                 case .key:
                     guard let key = move.key else { throw AIControlFailure.unreadable }
                     let stroke = try AIKeyStroke(key: key, modifiers: move.modifiers ?? [])
@@ -807,9 +849,11 @@ struct AIControlTray: View {
                 case .display:
                     guard let on = move.on else { throw AIControlFailure.unreadable }
                     model.setRemoteScreen(on: on)
+                    wakePending=on
                     progress.toolResult = on ? "Display-on command sent." : "Display-off command sent."
                 case .power:
                     model.pressRemotePowerKey()
+                    wakePending=asleep
                     progress.toolResult = "One power-key press sent. Check wakefulness before any next action."
                 case .searchWeb:
                     guard case .object(let args)=move.arguments,case .string(let engine)=args["engine"],
@@ -894,12 +938,8 @@ struct AIControlTray: View {
                 if isSequence,!progress.toolResult.isEmpty { sequenceResults.append(actionRecord+": "+progress.toolResult) }
                 if isSequence && sequenceStopped { break }
                 if index < actions.count - 1 { continue }
-                if asleep && (move.action == .power || move.action == .display && move.on == true) {
-                    for _ in 0..<5 {
-                        try await Task.sleep(nanoseconds:400_000_000)
-                        try check(session)
-                        if await Task.detached(operation:{ (try? session.controlWakefulness()) == "Awake" }).value { break }
-                    }
+                if asleep && wakePending && (move.action == .power || move.action == .display) {
+                    try await waitForInteractiveDisplay(session)
                 } else if !progress.wantsImage { try await Task.sleep(nanoseconds: 400_000_000) }
             }
             if isSequence {
@@ -991,6 +1031,13 @@ struct AIControlTray: View {
         guard model.aiSession === session, access.unlocked else { throw AIControlFailure.disconnected }
     }
 
+    @MainActor private func waitForInteractiveDisplay(_ session: ScrcpySession) async throws {
+        status=L("正在等待远端屏幕就绪…","Waiting for the remote display…")
+        let ready=await Task.detached { (try? session.awaitInteractiveDisplay()) == true }.value
+        try check(session)
+        guard ready else { throw AIControlFailure.displayNotReady }
+    }
+
     @MainActor private func gesture(_ move: AIControlMove, width: Int, height: Int, session: ScrcpySession) async throws {
         func position(_ x: Int?, _ y: Int?) throws -> (Int, Int) {
             guard let x, let y, (0...1000).contains(x), (0...1000).contains(y) else { throw AIControlFailure.unreadable }
@@ -1020,6 +1067,7 @@ struct AIControlTray: View {
         switch error as? AIControlFailure {
         case .disconnected: return L("远控已断开，任务停止。","The remote session ended. Task stopped.")
         case .unreadable: return L("当前界面无法完成这个动作。","The current screen could not be used for this action.")
+        case .displayNotReady: return L("远端屏幕还未就绪，已暂停后续操作。","The remote display was not ready. Remaining actions were paused.")
         case .invalidAction: return L("模型没有返回有效的操作。","The model did not return a valid action.")
         case .truncatedReply: return L("模型回复因输出上限被截断，请检查模型的输出上限后重试。",
                                        "The output limit truncated the reply. Check the model's output limit and retry.")

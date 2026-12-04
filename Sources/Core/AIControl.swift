@@ -1,7 +1,7 @@
 import Foundation
 
 public enum AIControlFailure: Error {
-    case disconnected, unreadable, invalidAction, truncatedReply, stalled, imageUnavailable, toolDisabled, toolFailed
+    case disconnected, unreadable, invalidAction, truncatedReply, stalled, imageUnavailable, toolDisabled, toolFailed, displayNotReady
     case tooManySteps(Int)
 }
 
@@ -155,6 +155,7 @@ public struct AIControlMove: Decodable {
     Read the Storage page. If only used and total capacity are shown, subtract using the same units and report the result as approximate.
     If the direct page is unavailable, try Settings main and a visible Storage entry, then use Settings search once. Inspect the results before any next action.
     A missing UI can mean the device is asleep. If the user's goal needs an interactive screen, first use {"action":"display","on":true} when enabled.
+    A swipe can dismiss a swipe-only lock screen. Verify that the lock screen is gone before starting a task that needs the unlocked UI. If Android asks for a PIN, password, pattern or biometrics, pause and ask the user to unlock it.
     The power tool toggles sleep. For waking, use it once only when explicit wake is unavailable or failed and Android is confirmed asleep.
     If the caller requests display-off then display-on, dispatch both in that order and finish once requested. Never press a power key to verify that an awake device woke up.
     For a task that asks to turn the display off, do not wake it again just to read the screen. Never invent UI node IDs.

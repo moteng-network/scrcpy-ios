@@ -54,6 +54,41 @@ public final class ScrcpySession {
         return ["Awake","Asleep","Dozing","Dreaming"].first { $0 == value } ?? "Unknown"
     }
 
+    public func awaitInteractiveDisplay() throws -> Bool {
+        let delivered=DispatchSemaphore(value:0)
+        controlQueue.async { [weak self] in
+            defer { delivered.signal() }
+            guard let self,let channel=self.lock.withValue({ self.control }) else { return }
+            try? channel.flush(timeout:1)
+        }
+        guard delivered.wait(timeout:.now()+2) == .success else { return false }
+        let command = #"""
+        for attempt in 1 2 3 4 5 6 7 8 9 10 11 12; do
+            power=$(dumpsys power 2>/dev/null)
+            case "$power" in *mWakefulness=Awake*);; *) sleep 0.15; continue;; esac
+            case "$power" in *mWakefulnessChanging=true*) sleep 0.15; continue;; esac
+            case "$power" in *'Display Power: state=ON'*);; *'Display Power: state='*) sleep 0.15; continue;; esac
+            policy=$(dumpsys window policy 2>/dev/null)
+            case "$policy" in *mScreenOnFully=true*);; *mScreenOnFully=false*) sleep 0.15; continue;; esac
+            printf 'TOUCH_READY'; exit 0
+        done
+        printf 'TOUCH_NOT_READY'
+        """#
+        return try controlShell(command,limit:128) == Data("TOUCH_READY".utf8)
+    }
+
+    public func swipeOnDevice(x:Int,y:Int,toX:Int,toY:Int,landscape:Bool) throws {
+        guard [x,y,toX,toY].allSatisfy({ (0...1000).contains($0) }) else { throw AIControlFailure.unreadable }
+        let command = """
+        size=$(wm size </dev/null | tail -n 1); size=${size##*: }; w=${size%x*}; h=${size#*x};
+        case "$w:$h" in *[!0-9:]*|:*|*:) exit 1;; esac;
+        [ "$w" -gt 0 ] && [ "$h" -gt 0 ] || exit 1;
+        if \(landscape ? #"[ "$w" -lt "$h" ]"# : #"[ "$w" -gt "$h" ]"#); then t=$w; w=$h; h=$t; fi;
+        input touchscreen swipe $((\(x)*(w-1)/1000)) $((\(y)*(h-1)/1000)) $((\(toX)*(w-1)/1000)) $((\(toY)*(h-1)/1000)) 350
+        """
+        _ = try controlShell(command,limit:1024)
+    }
+
     public func openControlSettings(storage: Bool) throws {
         let action = storage ? "android.settings.INTERNAL_STORAGE_SETTINGS" : "android.settings.SETTINGS"
         let output = try controlShell("am start -W -a " + action, limit: 4096)
