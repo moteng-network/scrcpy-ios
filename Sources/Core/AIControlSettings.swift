@@ -50,11 +50,10 @@ public struct AIControlSettings: Codable {
     public var city: String?
     public var diagnosticsEnabled: Bool?
     public var stepLimit: Int?
-    public static let defaultStepLimit=64
-    public static let maximumStepLimit=200
+    public static let defaultStepLimit=100
     public var effectiveStepLimit: Int { Self.validStepLimit(stepLimit) ?? Self.defaultStepLimit }
     public static func validStepLimit(_ value: Int?) -> Int? {
-        guard let value,(1...maximumStepLimit).contains(value) else { return nil }
+        guard let value,value>0 else { return nil }
         return value
     }
     public var skills: [AISkill] = []

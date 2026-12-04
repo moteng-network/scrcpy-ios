@@ -69,8 +69,8 @@ struct AIStepLimitEditor: View {
     }
 
     var body: some View {
-        SheetPanel(title:title,subtitle:L("范围 1–200 步，留空沿用默认值 \(defaultValue)。",
-                                         "Enter 1–200 steps. Leave blank to use the default of \(defaultValue)."),model:model) {
+        SheetPanel(title:title,subtitle:L("留空沿用默认值 \(defaultValue) 步。",
+                                         "Leave blank to use the default of \(defaultValue) steps."),model:model) {
             VStack(alignment:.leading,spacing:10) {
                 TextField(String(defaultValue),text:$value).keyboardType(.numberPad)
                     .padding(12).background(Theme.field).accessibilityIdentifier("aiStepLimit")
@@ -83,7 +83,7 @@ struct AIStepLimitEditor: View {
                     let clean=value.trimmingCharacters(in:.whitespacesAndNewlines)
                     let number=AIControlSettings.validStepLimit(Int(clean))
                     guard clean.isEmpty || number != nil else {
-                        error=L("请输入 1–200 之间的整数。","Enter a whole number from 1 to 200.");return
+                        error=L("请输入有效的正整数。","Enter a valid positive whole number.");return
                     }
                     do { try save(number);dismiss() }
                     catch { self.error=aiErrorMessage(error) }

@@ -71,15 +71,21 @@ struct AIControlTray: View {
             let bounds = windowRect(in: size)
             let maximumHeight = max(1, size.height - 2 * margin)
             let height = resizeStart != nil || savedHeight > 0 ? bounds.height : nil
-            let reserved: CGFloat = displayedFailure == nil ? 125 : 179
-            let historyHeight = max(0, (height ?? min(390,maximumHeight*0.65)) - reserved)
+            let historyHeight = height ?? max(0,min(390,maximumHeight*0.65)-125)
             ZStack(alignment:.topLeading) {
                 VStack(spacing:0) {
-                    windowHeader(in:size)
-                    contents(historyHeight:historyHeight,fixedHeight:height != nil)
+                    windowHeader(in:size).layoutPriority(2)
+                    VStack(spacing:7) {
+                        contents(historyHeight:historyHeight,fixedHeight:height != nil)
+                        if access.unlocked {
+                            if store.configuration.selection == nil {
+                                Button(L("配置模型","Configure model")) { providers = true }.buttonStyle(AppButton())
+                            } else { composer.padding(.trailing,20).layoutPriority(2) }
+                        }
+                    }
                 }
-                .padding(.horizontal,8).padding(.bottom,16)
-                .frame(width:bounds.width,height:height,alignment:.top)
+                .padding(.horizontal,8)
+                .frame(width:bounds.width,height:height,alignment:.bottom)
                 .background(Theme.card.opacity(observing && !editing ? 0.66 : 0.97), in:RoundedRectangle(cornerRadius:14))
                 .contentShape(Rectangle())
                 .overlay(alignment:.bottomTrailing) { resizeGrip(in:size) }
@@ -172,9 +178,6 @@ struct AIControlTray: View {
                         .font(.caption2).foregroundStyle(Theme.muted).frame(maxWidth:.infinity,alignment:.leading)
                 }
                 if !status.isEmpty { statusLine }
-                if store.configuration.selection == nil {
-                    Button(L("配置模型","Configure model")) { providers = true }.buttonStyle(AppButton())
-                } else { composer.layoutPriority(2) }
             } else {
                 paywall
                 if !status.isEmpty { statusLine }
@@ -248,9 +251,13 @@ struct AIControlTray: View {
             .accessibilityLabel(L("移动 AI 浮层","Move AI tray"))
             .accessibilityIdentifier("aiTrayDrag")
             if access.unlocked {
-                icon("bubble.left.and.bubble.right",L("会话","Conversations"),id:"aiConversations") {
+                Button {
                     editing=false;managingConversations=true
-                }.disabled(running != nil)
+                } label: {
+                    Label(L("会话","Sessions"),systemImage:"bubble.left.and.bubble.right")
+                        .font(.caption.weight(.medium)).padding(.horizontal,5).frame(height:34)
+                }.buttonStyle(.plain).foregroundStyle(Theme.accent)
+                    .accessibilityIdentifier("aiConversations").disabled(running != nil)
             }
             options
             Button { pinned.toggle() } label: {
@@ -268,7 +275,7 @@ struct AIControlTray: View {
             edge.addLine(to:CGPoint(x:17,y:24))
             edge.addQuadCurve(to:CGPoint(x:24,y:17),control:CGPoint(x:24,y:24))
             edge.addLine(to:CGPoint(x:24,y:6))
-        }.stroke(Theme.muted,style:StrokeStyle(lineWidth:2,lineCap:.round))
+        }.stroke(Theme.accent,style:StrokeStyle(lineWidth:2.5,lineCap:.round))
             .frame(width:27,height:27)
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance:3,coordinateSpace:.named(traySpace))
@@ -363,7 +370,7 @@ struct AIControlTray: View {
                         LazyVStack(alignment:.leading, spacing:9) {
                             ForEach(turns) { turn in historyRow(turn).id(turn.id) }
                         }
-                    }.frame(height:height)
+                    }.frame(maxHeight:height)
                     .onAppear { if let last=turns.last { scroll.scrollTo(last.id,anchor:.bottom) } }
                     .onChange(of:turns.count) { _ in if let last=turns.last { scroll.scrollTo(last.id,anchor:.bottom) } }
                 }
@@ -575,7 +582,8 @@ struct AIControlTray: View {
         let skill=configuration.skills.first { $0.id==turn.skillID && $0.enabled }
         let conversation=AITrayHistory.recentContext(turns,excluding:turn.id)
         running=Task {
-            defer { running=nil }
+            session.keepScreenOnForAI(true)
+            defer { session.keepScreenOnForAI(false);running=nil }
             do {
                 let text=try await run(turn,using:choice,provider:provider,session:session,settings:configuration,skill:skill,conversation:conversation,sessionID:sessionID)
                 finish(turn.id,phase:.completed,text:text)
@@ -610,6 +618,8 @@ struct AIControlTray: View {
         let imageAllowed = modelOptions.acceptsImages && settings.allows(.image)
         let enabled = AIControlTool.allCases.filter { settings.allows($0) && ($0 != .image && $0 != .point || imageAllowed) }
         var catalog = enabled.map(\.example).joined(separator: "\n")
+        let canSequence=enabled.contains { AIControlMove.sequenceActions.contains($0.rawValue) }
+        if canSequence { catalog += "\n"+AIControlMove.sequenceExample }
         if enabled.contains(.key) { catalog += "\n" + AIKeyStroke.description }
         if enabled.contains(.rotate) { catalog += "\nrotate direction is left or right." }
         if enabled.contains(.vibrate) { catalog += "\nvibrate durationMs must be 50–500." }
@@ -641,7 +651,7 @@ struct AIControlTray: View {
         defer { for connection in connections.values { connection.close() } }
         var progress = turn.progress
         var navigationAttempts: [String:Int] = [:]
-        while true {
+        observe: while true {
             try check(session)
             let limit=stepLimit
             guard progress.step<=limit else { throw AIControlFailure.tooManySteps(limit) }
@@ -667,7 +677,7 @@ struct AIControlTray: View {
                 ? "The previous action may have executed. Observe the current screen before repeating it."
                 : progress.toolResult
             let currentTask = "Task: \(turn.instruction)\(skillPrompt)"
-            let observation = "\nAvailable actions:\n\(catalog)\nWakefulness: \(wakefulness)\nPhysical display off was requested by the app: \(model.remoteScreenOff)\nFrame attached: \(jpeg != nil)\nImages enabled: \(imageAllowed)\nRecent actions: \(progress.actions.suffix(5).joined(separator: ", "))\nLatest tool result: \(previousResult)\nUI nodes: "
+            let observation = "\nRemaining action steps: \(limit - progress.step + 1)\nAvailable actions:\n\(catalog)\nWakefulness: \(wakefulness)\nPhysical display off was requested by the app: \(model.remoteScreenOff)\nFrame attached: \(jpeg != nil)\nImages enabled: \(imageAllowed)\nRecent actions: \(progress.actions.suffix(5).joined(separator: ", "))\nLatest tool result: \(previousResult)\nUI nodes: "
             let remaining = AIObservationBudget.availableBytes(prefix: currentTask + observation,
                 system: AIControlMove.instructions, model: modelOptions, sendsImage: jpeg != nil)
             let context = conversation.utf8.count <= remaining / 3 ? conversation : ""
@@ -686,156 +696,179 @@ struct AIControlTray: View {
                 move=try await requestMove(provider:provider,modelName:choice.model,prompt:prompt,jpeg:jpeg,
                     turn:turn.id,sessionID:sessionID,step:progress.step,attempt:2,diagnostics:settings.diagnosticsEnabled==true)
             }
-            try check(session)
-            if [.tap,.point,.swipe].contains(move.action) && (width != model.videoWidth || height != model.videoHeight) {
-                progress.step += 1
-                update(turn.id) { $0.progress=progress }
-                continue
+            let isSequence=move.action == .sequence
+            let actions=move.actions.flatMap { isSequence ? $0 : nil } ?? [move]
+            if isSequence {
+                guard canSequence,actions.allSatisfy({ action in
+                    enabled.contains { $0.rawValue==action.action.rawValue }
+                }) else { throw AIControlFailure.toolDisabled }
             }
-            if let tool = AIControlTool(rawValue: move.action.rawValue),
-               !enabled.contains(tool) { throw AIControlFailure.toolDisabled }
-            if [.tap,.point,.swipe,.text,.openSettings].contains(move.action) {
-                let target=[move.node,move.x,move.y,move.toX,move.toY].map { String($0 ?? -1) }.joined(separator:",")
-                let nodeKey=nodes.map { "\($0.resource):\($0.text):\($0.x):\($0.y)" }.joined(separator:"|")
-                let key=move.action.rawValue+target+(move.text ?? "")+(move.page ?? "")+"\n"+nodeKey
-                let count=navigationAttempts[key,default:0]
-                navigationAttempts[key]=count+1
-                if count>=2 {
-                    if count>=3 { throw AIControlFailure.stalled }
-                    progress.step += 1
-                    progress.toolResult="The same navigation action was blocked because it already tried twice on this unchanged UI. Choose a different visible route or finish with the blocker."
-                    update(turn.id) { $0.progress=progress }
-                    continue
-                }
-            }
-            var activity=describe(move,nodes:nodes,tools:tools)
-            if let activity { status=L("正在","Running: ") + activity }
-            progress.step += 1
-            progress.wantsImage = false
-            progress.actionPending = true
-            progress.toolResult = ""
-            let actionRecord: String
-            switch move.action {
-            case .display: actionRecord = move.on == true ? "display(on)" : "display(off)"
-            case .openSettings: actionRecord = "open_settings(" + (move.page == "storage" ? "storage" : "main") + ")"
-            default: actionRecord = move.action.rawValue
-            }
-            progress.actions.append(actionRecord)
-            if progress.actions.count>5 { progress.actions.removeFirst() }
-            update(turn.id) { $0.progress=progress }
-            switch move.action {
-            case .done:
-                return move.text ?? L("任务已结束。","Task finished.")
-            case .image:
-                guard imageAllowed, jpeg == nil else { throw AIControlFailure.imageUnavailable }
-                progress.wantsImage = true
-            case .tap:
-                guard let node = nodes.first(where: { $0.id == move.node }) else { throw AIControlFailure.unreadable }
-                try await Task.detached { try session.tapControlNode(x: node.x, y: node.y) }.value
-            case .home:
-                session.key(3)
-            case .back:
-                session.key(4)
-            case .text:
-                guard let text = move.text, text.utf8.count <= 8192 else { throw AIControlFailure.unreadable }
-                try session.paste(text)
-            case .point, .swipe:
-                guard move.action == .swipe || jpeg != nil else { throw AIControlFailure.unreadable }
-                try await gesture(move, width: width, height: height, session: session)
-            case .key:
-                guard let key = move.key else { throw AIControlFailure.unreadable }
-                let stroke = try AIKeyStroke(key: key, modifiers: move.modifiers ?? [])
-                session.key(stroke.code, meta: stroke.meta)
-            case .rotate:
-                guard let direction = move.direction, ["left", "right"].contains(direction) else { throw AIControlFailure.unreadable }
-                model.rotate(right: direction == "right")
-            case .display:
-                guard let on = move.on else { throw AIControlFailure.unreadable }
-                model.setRemoteScreen(on: on)
-                progress.toolResult = on ? "Display-on command sent." : "Display-off command sent."
-            case .power:
-                model.pressRemotePowerKey()
-                progress.toolResult = "One power-key press sent. Check wakefulness before any next action."
-            case .searchWeb:
-                guard case .object(let args)=move.arguments,case .string(let engine)=args["engine"],
-                      case .string(let query)=args["query"] else { throw AIControlFailure.invalidAction }
-                do { try await Task.detached { try session.searchWeb(engine:engine,query:query) }.value }
-                catch {
-                    try check(session)
-                    activity=L("打开搜索结果失败","Could not open search results")
-                    progress.toolResult="Android could not open the requested search results. Use a different route."
-                }
-            case .openSettings:
-                guard let page=move.page,["main","storage"].contains(page) else { throw AIControlFailure.invalidAction }
-                do { try await Task.detached { try session.openControlSettings(storage:page=="storage") }.value }
-                catch {
-                    try check(session)
-                    activity=L("设置页面无法打开","Settings page unavailable")
-                    progress.toolResult="This Android build could not open that Settings page directly. Use a different route."
-                }
-            case .currentTime,.location,.calculate,.listFiles,.readFile,.writeFile:
-                guard let tool=AIControlTool(rawValue:move.action.rawValue) else { throw AIControlFailure.invalidAction }
-                do { progress.toolResult=try local.run(tool,arguments:move.arguments) }
-                catch {
-                    activity=L("本机工具执行失败","Local tool failed")
-                    progress.toolResult=(error as? AILocalTools.Failure)?.rawValue ?? "Could not access the requested workspace file."
-                }
-            case .vibrate:
-                guard let duration = move.durationMs else { throw AIControlFailure.unreadable }
-                do { try await Task.detached { try session.vibrateForAI(milliseconds: duration) }.value }
-                catch AIControlFailure.toolFailed {
-                    activity = L("远端震动不可用","Remote vibration unavailable")
-                    progress.toolResult = "The remote Android vibrator could not be used."
-                }
-            case .mcp:
-                guard let id = move.tool, let (server, tool) = tools[id],
-                      let arguments = move.arguments, case .object = arguments else { throw AIControlFailure.toolDisabled }
-                let encoded = try JSONEncoder().encode(arguments)
-                guard encoded.count <= 4096, let json = try JSONSerialization.jsonObject(with: encoded) as? [String: Any] else {
-                    throw AIControlFailure.unreadable
-                }
-                status = L("等待确认 MCP 调用","Waiting for MCP approval")
-                let approved = await withCheckedContinuation { continuation in
-                    approval = MCPApproval(message: server.name + " / " + tool.name + "\n\n" +
-                        String(decoding: encoded, as: UTF8.self), reply: continuation)
-                    showingApproval = true
-                }
+            var lastActionEnd=DispatchTime.now().uptimeNanoseconds
+            for (index,move) in actions.enumerated() {
+                let delay = isSequence ? UInt64(move.delayMs ?? 0) * 1_000_000 : 0
+                let deadline=lastActionEnd+delay, now=DispatchTime.now().uptimeNanoseconds
+                if now < deadline { try await Task.sleep(nanoseconds:deadline-now) }
+                let liveLimit=stepLimit
+                guard progress.step<=liveLimit else { throw AIControlFailure.tooManySteps(liveLimit) }
                 try check(session)
-                guard approved else {
-                    activity = L("已拒绝 MCP 调用","MCP call declined")
-                    progress.toolResult = "The user declined the MCP call."
-                    break
+                if [.tap,.point,.swipe].contains(move.action) && (width != model.videoWidth || height != model.videoHeight) {
+                    progress.step += 1
+                    update(turn.id) { $0.progress=progress }
+                    continue observe
                 }
-                do {
-                    let connection: AIMCPClient.Connection
-                    if let existing = connections[server.id] { connection = existing }
-                    else {
-                        connection = try await AIMCPClient.connect(server)
-                        connections[server.id] = connection
+                if let tool = AIControlTool(rawValue: move.action.rawValue),
+                   !enabled.contains(tool) { throw AIControlFailure.toolDisabled }
+                if [.tap,.point,.swipe,.text,.openSettings].contains(move.action) {
+                    let target=[move.node,move.x,move.y,move.toX,move.toY].map { String($0 ?? -1) }.joined(separator:",")
+                    let nodeKey=nodes.map { "\($0.resource):\($0.text):\($0.x):\($0.y)" }.joined(separator:"|")
+                    let key=move.action.rawValue+target+(move.text ?? "")+(move.page ?? "")+"\n"+nodeKey
+                    let count=navigationAttempts[key,default:0]
+                    navigationAttempts[key]=count+1
+                    if count>=2 {
+                        if count>=3 { throw AIControlFailure.stalled }
+                        progress.step += 1
+                        progress.toolResult="The same navigation action was blocked because it already tried twice on this unchanged UI. Choose a different visible route or finish with the blocker."
+                        update(turn.id) { $0.progress=progress }
+                        continue observe
                     }
-                    guard try await connection.list().contains(tool) else { throw AIControlFailure.toolDisabled }
-                    try check(session)
-                    let output = try await connection.call("tools/call", ["name": tool.name, "arguments": json])
-                    progress.toolResult = try AIMCPClient.output(output)
-                } catch {
-                    try check(session)
-                    activity = L("MCP 调用失败","MCP call failed")
-                    progress.toolResult = "The MCP operation failed. It may have executed. Do not retry automatically."
                 }
-            }
-            progress.actionPending = false
-            try check(session)
-            update(turn.id) {
-                $0.progress=progress
-                if let activity { $0.activity.append(activity) }
-            }
-            if asleep && (move.action == .power || move.action == .display && move.on == true) {
-                for _ in 0..<5 {
-                    try await Task.sleep(nanoseconds:400_000_000)
-                    try check(session)
-                    if await Task.detached(operation:{ (try? session.controlWakefulness()) == "Awake" }).value { break }
+                var activity=describe(move,nodes:nodes,tools:tools)
+                if let activity { status=L("正在","Running: ") + activity }
+                progress.step += 1
+                progress.wantsImage = false
+                progress.actionPending = true
+                progress.toolResult = ""
+                let actionRecord: String
+                switch move.action {
+                case .display: actionRecord = move.on == true ? "display(on)" : "display(off)"
+                case .openSettings: actionRecord = "open_settings(" + (move.page == "storage" ? "storage" : "main") + ")"
+                default: actionRecord = move.action.rawValue
                 }
-            } else if !progress.wantsImage { try await Task.sleep(nanoseconds: 400_000_000) }
+                progress.actions.append(actionRecord)
+                if progress.actions.count>5 { progress.actions.removeFirst() }
+                update(turn.id) { $0.progress=progress }
+                switch move.action {
+                case .sequence:
+                    throw AIControlFailure.invalidAction
+                case .done:
+                    return move.text ?? L("任务已结束。","Task finished.")
+                case .image:
+                    guard imageAllowed, jpeg == nil else { throw AIControlFailure.imageUnavailable }
+                    progress.wantsImage = true
+                case .tap:
+                    guard let node = nodes.first(where: { $0.id == move.node }) else { throw AIControlFailure.unreadable }
+                    try await Task.detached { try session.tapControlNode(x: node.x, y: node.y) }.value
+                case .home:
+                    session.key(3)
+                case .back:
+                    session.key(4)
+                case .text:
+                    guard let text = move.text, text.utf8.count <= 8192 else { throw AIControlFailure.unreadable }
+                    try session.paste(text)
+                case .point, .swipe:
+                    guard move.action == .swipe || jpeg != nil else { throw AIControlFailure.unreadable }
+                    try await gesture(move, width: width, height: height, session: session)
+                case .key:
+                    guard let key = move.key else { throw AIControlFailure.unreadable }
+                    let stroke = try AIKeyStroke(key: key, modifiers: move.modifiers ?? [])
+                    session.key(stroke.code, meta: stroke.meta)
+                case .rotate:
+                    guard let direction = move.direction, ["left", "right"].contains(direction) else { throw AIControlFailure.unreadable }
+                    model.rotate(right: direction == "right")
+                case .display:
+                    guard let on = move.on else { throw AIControlFailure.unreadable }
+                    model.setRemoteScreen(on: on)
+                    progress.toolResult = on ? "Display-on command sent." : "Display-off command sent."
+                case .power:
+                    model.pressRemotePowerKey()
+                    progress.toolResult = "One power-key press sent. Check wakefulness before any next action."
+                case .searchWeb:
+                    guard case .object(let args)=move.arguments,case .string(let engine)=args["engine"],
+                          case .string(let query)=args["query"] else { throw AIControlFailure.invalidAction }
+                    do { try await Task.detached { try session.searchWeb(engine:engine,query:query) }.value }
+                    catch {
+                        try check(session)
+                        activity=L("打开搜索结果失败","Could not open search results")
+                        progress.toolResult="Android could not open the requested search results. Use a different route."
+                    }
+                case .openSettings:
+                    guard let page=move.page,["main","storage"].contains(page) else { throw AIControlFailure.invalidAction }
+                    do { try await Task.detached { try session.openControlSettings(storage:page=="storage") }.value }
+                    catch {
+                        try check(session)
+                        activity=L("设置页面无法打开","Settings page unavailable")
+                        progress.toolResult="This Android build could not open that Settings page directly. Use a different route."
+                    }
+                case .currentTime,.location,.calculate,.listFiles,.readFile,.writeFile:
+                    guard let tool=AIControlTool(rawValue:move.action.rawValue) else { throw AIControlFailure.invalidAction }
+                    do { progress.toolResult=try local.run(tool,arguments:move.arguments) }
+                    catch {
+                        activity=L("本机工具执行失败","Local tool failed")
+                        progress.toolResult=(error as? AILocalTools.Failure)?.rawValue ?? "Could not access the requested workspace file."
+                    }
+                case .vibrate:
+                    guard let duration = move.durationMs else { throw AIControlFailure.unreadable }
+                    do { try await Task.detached { try session.vibrateForAI(milliseconds: duration) }.value }
+                    catch AIControlFailure.toolFailed {
+                        activity = L("远端震动不可用","Remote vibration unavailable")
+                        progress.toolResult = "The remote Android vibrator could not be used."
+                    }
+                case .mcp:
+                    guard let id = move.tool, let (server, tool) = tools[id],
+                          let arguments = move.arguments, case .object = arguments else { throw AIControlFailure.toolDisabled }
+                    let encoded = try JSONEncoder().encode(arguments)
+                    guard encoded.count <= 4096, let json = try JSONSerialization.jsonObject(with: encoded) as? [String: Any] else {
+                        throw AIControlFailure.unreadable
+                    }
+                    status = L("等待确认 MCP 调用","Waiting for MCP approval")
+                    let approved = await withCheckedContinuation { continuation in
+                        approval = MCPApproval(message: server.name + " / " + tool.name + "\n\n" +
+                            String(decoding: encoded, as: UTF8.self), reply: continuation)
+                        showingApproval = true
+                    }
+                    try check(session)
+                    guard approved else {
+                        activity = L("已拒绝 MCP 调用","MCP call declined")
+                        progress.toolResult = "The user declined the MCP call."
+                        break
+                    }
+                    do {
+                        let connection: AIMCPClient.Connection
+                        if let existing = connections[server.id] { connection = existing }
+                        else {
+                            connection = try await AIMCPClient.connect(server)
+                            connections[server.id] = connection
+                        }
+                        guard try await connection.list().contains(tool) else { throw AIControlFailure.toolDisabled }
+                        try check(session)
+                        let output = try await connection.call("tools/call", ["name": tool.name, "arguments": json])
+                        progress.toolResult = try AIMCPClient.output(output)
+                    } catch {
+                        try check(session)
+                        activity = L("MCP 调用失败","MCP call failed")
+                        progress.toolResult = "The MCP operation failed. It may have executed. Do not retry automatically."
+                    }
+                }
+                lastActionEnd = DispatchTime.now().uptimeNanoseconds
+                progress.actionPending = false
+                try check(session)
+                update(turn.id) {
+                    $0.progress=progress
+                    if let activity { $0.activity.append(activity) }
+                }
+                if index < actions.count - 1 { continue }
+                if asleep && (move.action == .power || move.action == .display && move.on == true) {
+                    for _ in 0..<5 {
+                        try await Task.sleep(nanoseconds:400_000_000)
+                        try check(session)
+                        if await Task.detached(operation:{ (try? session.controlWakefulness()) == "Awake" }).value { break }
+                    }
+                } else if !progress.wantsImage { try await Task.sleep(nanoseconds: 400_000_000) }
+            }
+            if isSequence {
+                progress.toolResult="The planned actions were dispatched. Inspect the current state before repeating any action. "+progress.toolResult
+                update(turn.id) { $0.progress=progress }
+            }
         }
     }
 
@@ -911,7 +944,7 @@ struct AIControlTray: View {
         case .mcp:
             guard let id=move.tool,let (server,tool)=tools[id] else { return nil }
             return L("调用 ","Call ") + server.name + " / " + tool.name
-        case .done: return nil
+        case .done,.sequence: return nil
         }
     }
 

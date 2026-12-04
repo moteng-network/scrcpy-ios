@@ -306,7 +306,14 @@ final class TrayLayoutUITests: XCTestCase {
         let corner=resize.coordinate(withNormalizedOffset:CGVector(dx:0.75,dy:0.7))
         corner.press(forDuration:0.05,thenDragTo:corner.withOffset(CGVector(dx:-30,dy:100)),withVelocity:.slow,thenHoldForDuration:0.1)
         let send=app.buttons["aiTaskStart"]
-        XCTAssertLessThan(resize.frame.maxY-send.frame.maxY,48)
+        let footerGap=resize.frame.maxY-send.frame.maxY
+        XCTAssertGreaterThanOrEqual(footerGap,0)
+        XCTAssertLessThan(footerGap,22)
+        XCTAssertEqual(sessions.frame.midY,drag.frame.midY,accuracy:5)
+        let history=app.buttons["aiHistory"]
+        history.tap()
+        XCTAssertEqual(resize.frame.maxY-send.frame.maxY,footerGap,accuracy:2)
+        history.tap()
 
         sessions.tap()
         let new=app.buttons["aiConversationNew"]

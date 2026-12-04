@@ -229,6 +229,7 @@ public final class ScrcpySession {
     }
     public func rotate(right: Bool) { lock.withValue { !closing && !profile.viewOnly ? settings : nil }?.send(right ? "R" : "L") }
     public func setAwake(_ value: Bool) { let remote = lock.withValue { () -> RemoteSettings? in profile.stayAwake = value; return !closing ? settings : nil }; remote?.send(value ? "w1" : "w0") }
+    public func keepScreenOnForAI(_ value: Bool) { lock.withValue { !closing && !profile.viewOnly ? settings : nil }?.send(value ? "ai1" : "ai0") }
     public func setAudio(_ value: Bool) {
         let epoch = lock.withValue { () -> Int in profile.forwardAudio = value; audioEpoch += 1; return audioEpoch }
         audioQueue.async { [weak self] in self?.updateAudio(epoch: epoch) }

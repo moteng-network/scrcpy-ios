@@ -187,14 +187,23 @@ final class AIProviderTests: XCTestCase {
         var options = try JSONDecoder().decode(AIProviders.self, from: Data(#"{"providers":[]}"#.utf8))
         XCTAssertTrue(options.control.allows(.key))
         XCTAssertTrue(options.control.allows(.power))
-        XCTAssertEqual(options.control.effectiveStepLimit, 64)
-        options.control.stepLimit = 20
+        XCTAssertEqual(options.control.effectiveStepLimit, 100)
+        XCTAssertEqual(AIControlSettings.validStepLimit(20), 20)
+        options.control.stepLimit = 1_000
         options.control.tools["power"] = false
         options.control.tools["tap"] = false
         let restored = try JSONDecoder().decode(AIProviders.self, from: JSONEncoder().encode(options))
         XCTAssertFalse(restored.control.allows(.power))
         XCTAssertFalse(restored.control.allows(.tap))
-        XCTAssertEqual(restored.control.effectiveStepLimit, 20)
+        XCTAssertEqual(restored.control.effectiveStepLimit, 1_000)
+    }
+
+    func testSequenceValidatesEveryActionBeforeExecution() throws {
+        let move=try AIControlMove.parse(AIControlMove.sequenceExample)
+        XCTAssertEqual(move.actions?.map(\.action), [.display,.swipe])
+        XCTAssertEqual(move.actions?.last?.delayMs, 20)
+        XCTAssertThrowsError(try AIControlMove.parse(#"{"action":"sequence","actions":[{"action":"display","on":true},{"action":"tap","node":1}]}"#))
+        XCTAssertThrowsError(try AIControlMove.parse(AIControlMove.sequenceExample.replacingOccurrences(of:"20}",with:"-20}")))
     }
 
     func testNamedKeysKeepSystemPowerSeparateAndProduceModifierEvents() throws {
