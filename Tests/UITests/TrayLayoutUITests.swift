@@ -27,7 +27,7 @@ final class TrayLayoutUITests: XCTestCase {
 
     private func collapseOverview(_ app: XCUIApplication) {
         let pin = app.buttons["zoomMapPin"]
-        if pin.label == "Unpin overview" { pin.tap() }
+        if ["Unpin overview","取消钉住地图"].contains(pin.label) { pin.tap() }
         remotePoint(app).tap()
         XCTAssertTrue(app.buttons["zoomMapExpand"].waitForExistence(timeout: 5))
     }
@@ -70,8 +70,12 @@ final class TrayLayoutUITests: XCTestCase {
         let map = app.descendants(matching: .any).matching(identifier: "zoomMapViewport").firstMatch
         let expand = app.buttons["zoomMapExpand"]
         XCTAssertFalse(map.isHittable)
-        app.buttons["trayToggle"].tap()
-        app.buttons["trayPin"].tap()
+        let trayToggle=app.buttons["trayToggle"]
+        let trayPin=app.buttons["trayPin"]
+        trayToggle.tap()
+        if !trayPin.waitForExistence(timeout:3),trayToggle.isHittable { trayToggle.tap() }
+        XCTAssertTrue(trayPin.waitForExistence(timeout:5))
+        trayPin.tap()
         app.buttons["trayZoomIn"].tap()
         XCTAssertTrue(map.waitForExistence(timeout: 5))
         XCTAssertLessThan(map.frame.midX, app.frame.midX)
@@ -315,11 +319,13 @@ final class TrayLayoutUITests: XCTestCase {
         XCTAssertEqual(resize.frame.maxY-send.frame.maxY,footerGap,accuracy:2)
         history.tap()
 
-        sessions.tap()
         let new=app.buttons["aiConversationNew"]
-        XCTAssertTrue(new.waitForExistence(timeout:5))
-        new.tap()
-        XCTAssertTrue(new.waitForNonExistence(timeout:5))
+        let quickNew=app.buttons["aiTrayNewConversation"]
+        XCTAssertTrue(quickNew.exists)
+        XCTAssertEqual(quickNew.frame.midY,sessions.frame.midY,accuracy:5)
+        XCTAssertFalse(app.descendants(matching:.any).matching(NSPredicate(format:"label IN %@",["缩放滑块","Zoom slider"])).firstMatch.exists)
+        quickNew.tap()
+        XCTAssertFalse(new.exists)
         XCTAssertFalse(app.staticTexts["aiCurrentFailure"].exists)
 
         sessions.tap()

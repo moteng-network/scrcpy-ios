@@ -3,110 +3,6 @@ import ScrcpyCore
 
 enum ZoomCommand { case zoomIn, zoomOut, fit, actual }
 
-// 画在黑边里的紧凑缩放条，对齐 Android ZoomSlider：竖条向上增大、横条向右增大，
-// 带 fit 刻度与百分比气泡，拖动时回调 progress（0~1）。
-final class ZoomSliderView: UIView {
-    var vertical = true { didSet { if vertical != oldValue { setNeedsDisplay() } } }
-    var progress: CGFloat = 0 { didSet { setNeedsDisplay() } }
-    var fitProgress: CGFloat = -1 { didSet { setNeedsDisplay() } }
-    var label = "" { didSet { setNeedsDisplay() } }
-    var onChanged: ((CGFloat) -> Void)?
-    private(set) var dragging = false
-
-    private let trackColor = UIColor(white: 1, alpha: 0.35)
-    private let activeColor = UIColor(red: 0.502, green: 0.886, blue: 0.765, alpha: 1)
-    private let thumbColor = UIColor(red: 0.929, green: 0.961, blue: 0.969, alpha: 1)
-    private let tickColor = UIColor(white: 1, alpha: 0.6)
-    private let bubbleColor = UIColor(red: 0.051, green: 0.078, blue: 0.106, alpha: 0.9)
-    private let textColor = UIColor(red: 0.929, green: 0.961, blue: 0.969, alpha: 1)
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        backgroundColor = .clear
-        contentMode = .redraw
-        isAccessibilityElement = true
-        accessibilityLabel = L("缩放滑块", "Zoom slider")
-        let pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
-        addGestureRecognizer(pan)
-    }
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-    private var startX: CGFloat { 10 }
-    private var endX: CGFloat { bounds.width - 10 }
-    private var startY: CGFloat { 10 }
-    private var endY: CGFloat { bounds.height - 10 }
-    private func thumbX() -> CGFloat { vertical ? bounds.width / 2 : startX + (endX - startX) * progress }
-    private func thumbY() -> CGFloat { vertical ? endY - (endY - startY) * progress : bounds.height / 2 }
-
-    @objc private func handlePan(_ pan: UIPanGestureRecognizer) {
-        switch pan.state {
-        case .began: dragging = true; apply(pan.location(in: self)); onChanged?(progress)
-        case .changed: apply(pan.location(in: self)); onChanged?(progress)
-        case .ended, .cancelled, .failed: apply(pan.location(in: self)); dragging = false; onChanged?(progress)
-        default: break
-        }
-    }
-    private func apply(_ point: CGPoint) {
-        let value: CGFloat
-        if vertical {
-            let range = endY - startY
-            value = range <= 0 ? 0 : (endY - point.y) / range
-        } else {
-            let range = endX - startX
-            value = range <= 0 ? 0 : (point.x - startX) / range
-        }
-        progress = max(0, min(1, value))
-    }
-
-    override func draw(_ rect: CGRect) {
-        let ctx = UIGraphicsGetCurrentContext()
-        let sx = startX, ex = endX, sy = startY, ey = endY
-        func stroke(_ path: UIBezierPath, _ color: UIColor, _ width: CGFloat) {
-            color.setStroke(); path.lineWidth = width; path.lineCapStyle = .round; path.stroke()
-        }
-        if vertical {
-            stroke(path(from: CGPoint(x: bounds.width / 2, y: sy), to: CGPoint(x: bounds.width / 2, y: ey)), trackColor, 4)
-            stroke(path(from: CGPoint(x: bounds.width / 2, y: thumbY()), to: CGPoint(x: bounds.width / 2, y: ey)), activeColor, 4)
-            if fitProgress >= 0 {
-                let ty = ey - (ey - sy) * fitProgress
-                if ty > 0 { stroke(path(from: CGPoint(x: bounds.width / 2 - 7, y: ty), to: CGPoint(x: bounds.width / 2 + 7, y: ty)), tickColor, 2) }
-            }
-        } else {
-            stroke(path(from: CGPoint(x: sx, y: bounds.height / 2), to: CGPoint(x: ex, y: bounds.height / 2)), trackColor, 4)
-            stroke(path(from: CGPoint(x: sx, y: bounds.height / 2), to: CGPoint(x: thumbX(), y: bounds.height / 2)), activeColor, 4)
-            if fitProgress >= 0 {
-                let tx = sx + (ex - sx) * fitProgress
-                if tx >= 0 { stroke(path(from: CGPoint(x: tx, y: bounds.height / 2 - 7), to: CGPoint(x: tx, y: bounds.height / 2 + 7)), tickColor, 2) }
-            }
-        }
-        thumbColor.setFill()
-        ctx?.fillEllipse(in: CGRect(x: thumbX() - 7, y: thumbY() - 7, width: 14, height: 14))
-        guard !label.isEmpty else { return }
-        let attrs: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: 10), .foregroundColor: textColor]
-        let textSize = (label as NSString).size(withAttributes: attrs)
-        let width = textSize.width + 12, height: CGFloat = 18
-        var left: CGFloat, top: CGFloat
-        if vertical {
-            left = (bounds.width - width) / 2
-            top = thumbY() - height - 7
-            if top < 0 { top = thumbY() + 7 }
-        } else {
-            left = thumbX() - width / 2
-            left = max(0, min(bounds.width - width, left))
-            top = (bounds.height - height) / 2 - 15
-            if top < 0 { top = 1 }
-        }
-        top = max(0, min(bounds.height - height, top))
-        let bubble = CGRect(x: left, y: top, width: width, height: height)
-        bubbleColor.setFill()
-        UIBezierPath(roundedRect: bubble, cornerRadius: height / 2).fill()
-        (label as NSString).draw(at: CGPoint(x: bubble.midX - textSize.width / 2, y: bubble.midY - textSize.height / 2), withAttributes: attrs)
-    }
-    private func path(from a: CGPoint, to b: CGPoint) -> UIBezierPath {
-        let p = UIBezierPath(); p.move(to: a); p.addLine(to: b); return p
-    }
-}
-
 struct RemoteCanvas: UIViewRepresentable {
     @ObservedObject var model: AppModel
     func makeUIView(context: Context) -> CanvasView {
@@ -124,8 +20,6 @@ final class CanvasView: UIView, UIKeyInput {
     private let display: VideoRenderer
     private let zoomMap: ZoomMap
     lazy var surfaceAccessibility = UIAccessibilityElement(accessibilityContainer: self)
-    private let zoomSlider = ZoomSliderView(frame: .zero)
-    private let fitButton = UIButton(type: .system)
     var width: Int, height: Int
     private struct Finger { var id: UInt64; var start: CGPoint; var point: CGPoint; var edge: Int?; var sent = false; var handled = false }
     private var fingers: [ObjectIdentifier: Finger] = [:], nextID: UInt64 = 0
@@ -146,17 +40,8 @@ final class CanvasView: UIView, UIKeyInput {
         layer.addSublayer(display.layer)
         surfaceAccessibility.accessibilityIdentifier = "remoteSurface"
         surfaceAccessibility.accessibilityLabel = L("远控屏幕", "Remote screen")
-        addSubview(zoomSlider)
-        zoomSlider.onChanged = { [weak self] progress in self?.setZoomProgress(progress) }
-        fitButton.setImage(UIImage(systemName:"arrow.down.right.and.arrow.up.left", withConfiguration: UIImage.SymbolConfiguration(pointSize:18, weight:.medium)), for: .normal)
-        fitButton.tintColor = UIColor(red:0.502,green:0.886,blue:0.765,alpha:1)
-        fitButton.backgroundColor = UIColor(red:0.051,green:0.078,blue:0.106,alpha:0.6)
-        fitButton.layer.cornerRadius = 20
-        fitButton.addTarget(self, action: #selector(fitTapped), for: .touchUpInside)
-        fitButton.accessibilityLabel = L("适应屏幕","Fit to screen")
-        addSubview(fitButton)
         addSubview(zoomMap)
-        accessibilityElements = [surfaceAccessibility, zoomSlider, fitButton, zoomMap]
+        accessibilityElements = [surfaceAccessibility, zoomMap]
         zoomMap.onPreviewVisible = { [weak display] visible in display?.setOverviewVisible(visible) }
         zoomMap.onLocate = { [weak self] point in self?.locateViewport(point) }
         zoomMap.onScale = { [weak self] factor in self?.scaleViewport(factor) }
@@ -170,7 +55,6 @@ final class CanvasView: UIView, UIKeyInput {
         display.layer.frame = displayedRect
         CATransaction.commit()
         surfaceAccessibility.accessibilityFrameInContainerSpace = bounds
-        updateZoomSlider()
         updateZoomLabel()
         zoomMap.frame = bounds
         zoomMap.update(content: displayedRect, source: CGSize(width: width, height: height),
@@ -203,8 +87,6 @@ final class CanvasView: UIView, UIKeyInput {
     private var denom: CGFloat { fitScale * screenScale }
     private var minZoom: CGFloat { denom > 0 ? min(1, 1 / denom) : 1 }
     private var maxZoom: CGFloat { max(6, denom > 0 ? 1 / denom : 6) } // 100% 可能高于 6 倍，放大不能反向缩小
-    private func zoomProgress(_ z: CGFloat) -> CGFloat { let low = minZoom, high = maxZoom; return high <= low ? 0 : max(0, min(1, (z - low) / (high - low))) }
-    private func progressZoom(_ p: CGFloat) -> CGFloat { let low = minZoom, high = maxZoom; return low + (high - low) * max(0, min(1, p)) }
     private var fitRect: CGRect {
         let s = fitScale
         return CGRect(x: (bounds.width - CGFloat(width) * s) / 2, y: (bounds.height - CGFloat(height) * s) / 2, width: CGFloat(width) * s, height: CGFloat(height) * s)
@@ -230,57 +112,10 @@ final class CanvasView: UIView, UIKeyInput {
         }
         pan = clampPan(pan); setNeedsLayout(); updateZoomLabel()
     }
-    func setZoomProgress(_ p: CGFloat) {
-        cancelAll()
-        zoom = progressZoom(p)
-        pan = clampPan(pan); setNeedsLayout(); updateZoomLabel()
-    }
-    @objc private func fitTapped() { applyZoom(.fit) }
     private func updateZoomLabel() {
         guard fitScale > 0 else { return }
         let percent = Int((fitScale * screenScale * zoom * 100).rounded())
         if percent != model?.zoomPercent { model?.zoomPercent = percent }
-    }
-    private func updateZoomSlider() {
-        guard width > 0, height > 0 else { zoomSlider.isHidden = true; fitButton.isHidden = true; return }
-        let content = displayedRect
-        let left = content.minX, right = bounds.width - content.maxX, top = content.minY, bottom = bounds.height - content.maxY
-        let vertical = max(left, right) >= 60
-        let horizontal = !vertical && max(top, bottom) >= 62
-        guard vertical || horizontal else { zoomSlider.isHidden = true; fitButton.isHidden = true; return }
-        // 拖动中保持滑块在手指下，不重定位以免打断手势
-        if zoomSlider.dragging { return }
-        zoomSlider.vertical = vertical
-        zoomSlider.isHidden = false
-        let w: CGFloat, h: CGFloat, cx: CGFloat, cy: CGFloat
-        if vertical {
-            w = 56; h = max(150, min(bounds.height - 170, 280))
-            cx = left >= right - 8 ? left / 2 : bounds.width - right / 2 // 优先左黑边，右缘留给托盘把手
-            cy = bounds.height / 2
-        } else {
-            h = 56; w = max(150, min(bounds.width - 160, 320))
-            cx = bounds.width / 2
-            cy = bottom >= top - 8 ? bounds.height - bottom / 2 : top / 2
-        }
-        zoomSlider.frame = CGRect(x: cx - w / 2, y: cy - h / 2, width: w, height: h)
-        zoomSlider.fitProgress = zoomProgress(1)
-        zoomSlider.progress = zoomProgress(zoom)
-        // 适应屏幕按钮：随缩放条一起显示，放在其一端
-        let fw: CGFloat = 40, fh: CGFloat = 40
-        var fx: CGFloat, fy: CGFloat
-        if vertical {
-            fx = cx - fw / 2
-            fy = cy - h / 2 - fh - 8
-            if fy < 4 { fy = cy + h / 2 + 8 }
-        } else {
-            fx = cx - w / 2 - fw - 8
-            if fx < 4 { fx = cx + w / 2 + 8 }
-            fy = cy - fh / 2
-        }
-        fx = max(4, min(bounds.width - fw - 4, fx))
-        fy = max(4, min(bounds.height - fh - 4, fy))
-        fitButton.frame = CGRect(x: fx, y: fy, width: fw, height: fh)
-        fitButton.isHidden = false
     }
     private func emit(_ action: UInt8, _ finger: Finger, point: CGPoint? = nil) {
         let p = point ?? finger.point, frame = displayedRect; guard frame.width > 0 && frame.height > 0 else { return }

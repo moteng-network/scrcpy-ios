@@ -109,7 +109,7 @@ private struct AIToolSettingsView: View {
                             })).accessibilityIdentifier("aiTool." + tool.rawValue)
                         }
                         if group == .environment {
-                            Text(L("所在城市由你填写，日期时间取自本机。","Set your city here. Date and time come from this device."))
+                            Text(L("可以手填城市，也可以在 AI 任务需要时授权读取大致位置。模型只会收到城市名。","Set a city here, or allow approximate location when an AI task needs one. Only the city goes to the selected model."))
                                 .font(.footnote).foregroundStyle(Theme.muted)
                             TextField(L("例如：杭州","For example, Hangzhou"),text:$city)
                                 .padding(10).background(Theme.field).accessibilityIdentifier("aiEnvironmentCity")

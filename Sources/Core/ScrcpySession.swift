@@ -66,18 +66,25 @@ public final class ScrcpySession {
     public func awaitInteractiveDisplay() throws -> Bool {
         guard waitForControlDelivery() else { return false }
         let command = #"""
-        for attempt in 1 2 3 4 5 6 7 8 9 10 11 12; do
+        attempt=0
+        while [ "$attempt" -lt 40 ]; do
+            attempt=$((attempt+1))
             power=$(dumpsys power 2>/dev/null)
             case "$power" in *mWakefulness=Awake*);; *) sleep 0.15; continue;; esac
             case "$power" in *mWakefulnessChanging=true*) sleep 0.15; continue;; esac
             case "$power" in *'Display Power: state=ON'*);; *'Display Power: state='*) sleep 0.15; continue;; esac
             policy=$(dumpsys window policy 2>/dev/null)
             case "$policy" in *mScreenOnFully=true*);; *mScreenOnFully=false*) sleep 0.15; continue;; esac
+            case "$policy" in *screenState=SCREEN_STATE_OFF*|*screenState=SCREEN_STATE_TURNING_ON*) sleep 0.15; continue;; esac
             printf 'TOUCH_READY'; exit 0
         done
         printf 'TOUCH_NOT_READY'
         """#
         return try controlShell(command,limit:128) == Data("TOUCH_READY".utf8)
+    }
+
+    public func requestAndroidWake() throws {
+        _ = try controlShell("input keyevent KEYCODE_WAKEUP",limit:1024)
     }
 
     public func swipeOnDevice(x:Int,y:Int,toX:Int,toY:Int,landscape:Bool) throws {

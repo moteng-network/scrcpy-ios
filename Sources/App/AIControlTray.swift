@@ -254,6 +254,13 @@ struct AIControlTray: View {
             .accessibilityIdentifier("aiTrayDrag")
             if access.unlocked {
                 Button {
+                    editing=false;book.create();changedConversation()
+                } label: {
+                    Image(systemName:"plus").font(.system(size:15,weight:.semibold)).frame(width:34,height:34)
+                }.buttonStyle(.plain).foregroundStyle(Theme.accent)
+                    .accessibilityLabel(L("新建会话","New conversation"))
+                    .accessibilityIdentifier("aiTrayNewConversation").disabled(running != nil)
+                Button {
                     editing=false;managingConversations=true
                 } label: {
                     Label(L("会话","Sessions"),systemImage:"bubble.left.and.bubble.right")
@@ -681,6 +688,7 @@ struct AIControlTray: View {
         var connections: [UUID: AIMCPClient.Connection] = [:]
         defer { for connection in connections.values { connection.close() } }
         var progress = turn.progress
+        var cityObservation: String?
         var navigationAttempts: [String:Int] = [:]
         var wakePending=false
         var confirmObservation=false
@@ -694,6 +702,7 @@ struct AIControlTray: View {
                 let delivered=await Task.detached { session.waitForControlDelivery() }.value
                 try check(session)
                 guard delivered else { throw AIControlFailure.unreadable }
+                try await Task.sleep(nanoseconds:80_000_000)
             }
             let wakefulness=await Task.detached { (try? session.controlWakefulness()) ?? "Unknown" }.value
             try check(session)
@@ -874,6 +883,10 @@ struct AIControlTray: View {
                     guard let on = move.on else { throw AIControlFailure.unreadable }
                     model.setRemoteScreen(on: on)
                     wakePending=on
+                    if on {
+                        await Task.detached { try? session.requestAndroidWake() }.value
+                        try check(session)
+                    }
                     progress.toolResult = on ? "Display-on command sent." : "Display-off command sent."
                 case .power:
                     model.pressRemotePowerKey()
@@ -898,7 +911,21 @@ struct AIControlTray: View {
                         progress.toolResult="This Android build could not open that Settings page directly. Use a different route."
                         sequenceStopped=true
                     }
-                case .currentTime,.location,.calculate,.listFiles,.readFile,.writeFile:
+                case .location:
+                    if let cityObservation { progress.toolResult=cityObservation }
+                    else if settings.city?.isEmpty == false { progress.toolResult=try local.run(.location,arguments:move.arguments) }
+                    else {
+                        status=L("正在获取所在城市…","Getting the current city…")
+                        let result=await AICityLocation().read()
+                        try check(session)
+                        switch result {
+                        case .city(let city): progress.toolResult=try AILocalTools.cityObservation(city,source:"Approximate city of the controlling device")
+                        case .denied: progress.toolResult=try AILocalTools.cityObservation(nil,source:"Location permission was not granted. Ask the user for their city.")
+                        case .unavailable: progress.toolResult=try AILocalTools.cityObservation(nil,source:"The controlling device could not determine a city. Ask the user.")
+                        }
+                        cityObservation=progress.toolResult
+                    }
+                case .currentTime,.calculate,.listFiles,.readFile,.writeFile:
                     guard let tool=AIControlTool(rawValue:move.action.rawValue) else { throw AIControlFailure.invalidAction }
                     do { progress.toolResult=try local.run(tool,arguments:move.arguments) }
                     catch {

@@ -56,6 +56,8 @@ targets:
         UILaunchScreen: {}
         NSLocalNetworkUsageDescription: Discover, pair with and control an Android device over ADB on your local network.
         NSMicrophoneUsageDescription: Use the microphone to transcribe a spoken task on this device, or to send audio to Android when you turn on microphone forwarding.
+        NSLocationWhenInUseUsageDescription: Find your approximate city when an AI task needs it. Only the city is shared with your selected AI provider.
+        NSLocationDefaultAccuracyReduced: true
         # Standard public algorithms; current launch excludes France. See docs/app-store.md.
         ITSAppUsesNonExemptEncryption: false
         UISupportedInterfaceOrientations:

@@ -51,6 +51,8 @@ if '- Resources/AppMark.png' not in config:
     (rig / 'xtool.yml').write_text(config.replace('- Resources/microphone-server.jar', '- Resources/microphone-server.jar\n- Resources/AppMark.png'))
 info.update(CFBundleShortVersionString=version + '+' + revision, CFBundleVersion=stamp,
             ScrcpySourceRevision=revision, ScrcpyBuildTime=now.isoformat(timespec='seconds'),
+            NSLocationWhenInUseUsageDescription='Find your approximate city when an AI task needs it. Only the city is shared with your selected AI provider.',
+            NSLocationDefaultAccuracyReduced=True,
             ScrcpyBuildTimeZone=args.time_zone, UIBackgroundModes=['audio'])
 info_path.write_bytes(plistlib.dumps(info, sort_keys=False))
 receipt = dict(worktree=str(root), sourceCommit=commit, sourceDigest=digest.hexdigest(),

@@ -24,7 +24,7 @@ public struct AILocalTools {
             date.timeZone=zone
             return try json(["dateTime":date.string(from:Date()),"timeZone":zone.identifier])
         case .location:
-            return try json(["city":city ?? "", "source":city == nil ? "Not configured. Ask the user for their city." : "Set by the user"])
+            return try Self.cityObservation(city,source:city == nil ? "Not configured. Ask the user for their city." : "Set by the user")
         case .calculate:
             return try calculate(args)
         case .listFiles:
@@ -50,6 +50,10 @@ public struct AILocalTools {
             return try json(["written":file.lastPathComponent])
         default: throw Failure.arguments
         }
+    }
+
+    public static func cityObservation(_ city:String?,source:String) throws -> String {
+        String(decoding:try JSONEncoder().encode(["city":city ?? "","source":source]),as:UTF8.self)
     }
 
     public enum Failure: String, Error {
