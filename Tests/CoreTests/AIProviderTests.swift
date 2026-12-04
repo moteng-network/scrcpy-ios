@@ -200,10 +200,23 @@ final class AIProviderTests: XCTestCase {
 
     func testSequenceValidatesEveryActionBeforeExecution() throws {
         let move=try AIControlMove.parse(AIControlMove.sequenceExample)
-        XCTAssertEqual(move.actions?.map(\.action), [.display,.swipe])
-        XCTAssertEqual(move.actions?.last?.delayMs, 20)
-        XCTAssertThrowsError(try AIControlMove.parse(#"{"action":"sequence","actions":[{"action":"display","on":true},{"action":"tap","node":1}]}"#))
-        XCTAssertThrowsError(try AIControlMove.parse(AIControlMove.sequenceExample.replacingOccurrences(of:"20}",with:"-20}")))
+        XCTAssertEqual(move.actions?.map(\.action), [.text,.key])
+        XCTAssertEqual(move.actions?.last?.delayMs, 10)
+        let tools=try AIControlMove.parse(#"{"action":"sequence","actions":[{"action":"tap","node":1},{"action":"list_files"},{"action":"vibrate","durationMs":80}]}"#)
+        XCTAssertEqual(tools.actions?.map(\.action), [.tap,.listFiles,.vibrate])
+        XCTAssertThrowsError(try AIControlMove.parse(#"{"action":"sequence","actions":[{"action":"image"},{"action":"home"}]}"#))
+        XCTAssertThrowsError(try AIControlMove.parse(#"{"action":"sequence","actions":[{"action":"home"},{"action":"point","x":10,"y":20}]}"#))
+        XCTAssertThrowsError(try AIControlMove.parse(AIControlMove.sequenceExample.replacingOccurrences(of:"10}",with:"-10}")))
+    }
+
+    func testSequenceTapTargetMustStillMatchItsOriginalIdentityAndPosition() throws {
+        let initial = #"<hierarchy><node text="Send" class="android.widget.Button" bounds="[10,20][40,60]"/></hierarchy>"#
+        let moved = initial.replacingOccurrences(of:"[10,20][40,60]",with:"[30,20][60,60]")
+        let changed = initial.replacingOccurrences(of:"Send",with:"Cancel")
+        let target=try XCTUnwrap(AIControlHierarchy.parse(Data(initial.utf8)).first)
+        XCTAssertTrue(target.matchesTarget(target))
+        XCTAssertFalse(target.matchesTarget(try XCTUnwrap(AIControlHierarchy.parse(Data(moved.utf8)).first)))
+        XCTAssertFalse(target.matchesTarget(try XCTUnwrap(AIControlHierarchy.parse(Data(changed.utf8)).first)))
     }
 
     func testNamedKeysKeepSystemPowerSeparateAndProduceModifierEvents() throws {

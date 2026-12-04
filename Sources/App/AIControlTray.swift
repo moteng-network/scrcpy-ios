@@ -618,8 +618,6 @@ struct AIControlTray: View {
         let imageAllowed = modelOptions.acceptsImages && settings.allows(.image)
         let enabled = AIControlTool.allCases.filter { settings.allows($0) && ($0 != .image && $0 != .point || imageAllowed) }
         var catalog = enabled.map(\.example).joined(separator: "\n")
-        let canSequence=enabled.contains { AIControlMove.sequenceActions.contains($0.rawValue) }
-        if canSequence { catalog += "\n"+AIControlMove.sequenceExample }
         if enabled.contains(.key) { catalog += "\n" + AIKeyStroke.description }
         if enabled.contains(.rotate) { catalog += "\nrotate direction is left or right." }
         if enabled.contains(.vibrate) { catalog += "\nvibrate durationMs must be 50–500." }
@@ -637,6 +635,7 @@ struct AIControlTray: View {
                 catalog += "\n" + #"{"action":"mcp","tool":""# + id + #"","arguments":{}}"# + " " + tool.name + " " + tool.description + " " + tool.schema
             }
         }
+        if !enabled.isEmpty || !tools.isEmpty { catalog += "\n"+AIControlMove.sequenceExample }
         if enabled.contains(.calculate) {
             catalog += "\ncalculate operations: add, subtract, multiply, divide. Left and right are decimal strings, each with at most 16 digits."
         }
@@ -699,10 +698,14 @@ struct AIControlTray: View {
             let isSequence=move.action == .sequence
             let actions=move.actions.flatMap { isSequence ? $0 : nil } ?? [move]
             if isSequence {
-                guard canSequence,actions.allSatisfy({ action in
-                    enabled.contains { $0.rawValue==action.action.rawValue }
+                guard actions.allSatisfy({ action in
+                    if action.action == .mcp { return action.tool.flatMap { tools[$0] } != nil }
+                    return enabled.contains { $0.rawValue==action.action.rawValue }
                 }) else { throw AIControlFailure.toolDisabled }
             }
+            var sequenceResults: [String] = []
+            var sequenceStopped=false
+            var plannedNavigation: Set<String> = []
             var lastActionEnd=DispatchTime.now().uptimeNanoseconds
             for (index,move) in actions.enumerated() {
                 let delay = isSequence ? UInt64(move.delayMs ?? 0) * 1_000_000 : 0
@@ -714,7 +717,26 @@ struct AIControlTray: View {
                 if [.tap,.point,.swipe].contains(move.action) && (width != model.videoWidth || height != model.videoHeight) {
                     progress.step += 1
                     update(turn.id) { $0.progress=progress }
+                    if isSequence {
+                        sequenceResults.append("Screen dimensions changed. Recheck the current UI before using coordinates.")
+                        sequenceStopped=true
+                        break
+                    }
                     continue observe
+                }
+                let tapNode=move.action == .tap ? nodes.first(where: { $0.id==move.node }) : nil
+                if index > 0, move.action == .tap {
+                    let current=await Task.detached {
+                        (try? AIControlHierarchy.parse(session.readControlHierarchy())) ?? []
+                    }.value
+                    try check(session)
+                    guard let tapNode,width==model.videoWidth,height==model.videoHeight,
+                          current.filter({ tapNode.matchesTarget($0) }).count==1 else {
+                        progress.step += 1
+                        sequenceResults.append("The next tap target moved, changed or is ambiguous. Inspect the current UI.")
+                        sequenceStopped=true
+                        break
+                    }
                 }
                 if let tool = AIControlTool(rawValue: move.action.rawValue),
                    !enabled.contains(tool) { throw AIControlFailure.toolDisabled }
@@ -722,14 +744,21 @@ struct AIControlTray: View {
                     let target=[move.node,move.x,move.y,move.toX,move.toY].map { String($0 ?? -1) }.joined(separator:",")
                     let nodeKey=nodes.map { "\($0.resource):\($0.text):\($0.x):\($0.y)" }.joined(separator:"|")
                     let key=move.action.rawValue+target+(move.text ?? "")+(move.page ?? "")+"\n"+nodeKey
-                    let count=navigationAttempts[key,default:0]
-                    navigationAttempts[key]=count+1
-                    if count>=2 {
-                        if count>=3 { throw AIControlFailure.stalled }
-                        progress.step += 1
-                        progress.toolResult="The same navigation action was blocked because it already tried twice on this unchanged UI. Choose a different visible route or finish with the blocker."
-                        update(turn.id) { $0.progress=progress }
-                        continue observe
+                    if plannedNavigation.insert(key).inserted {
+                        let count=navigationAttempts[key,default:0]
+                        navigationAttempts[key]=count+1
+                        if count>=2 {
+                            if count>=3 { throw AIControlFailure.stalled }
+                            progress.step += 1
+                            progress.toolResult="The same navigation action was blocked because it already tried twice on this unchanged UI. Choose a different visible route or finish with the blocker."
+                            update(turn.id) { $0.progress=progress }
+                            if isSequence {
+                                sequenceResults.append(progress.toolResult)
+                                sequenceStopped=true
+                                break
+                            }
+                            continue observe
+                        }
                     }
                 }
                 var activity=describe(move,nodes:nodes,tools:tools)
@@ -753,10 +782,10 @@ struct AIControlTray: View {
                 case .done:
                     return move.text ?? L("任务已结束。","Task finished.")
                 case .image:
-                    guard imageAllowed, jpeg == nil else { throw AIControlFailure.imageUnavailable }
+                    guard imageAllowed, isSequence || jpeg == nil else { throw AIControlFailure.imageUnavailable }
                     progress.wantsImage = true
                 case .tap:
-                    guard let node = nodes.first(where: { $0.id == move.node }) else { throw AIControlFailure.unreadable }
+                    guard let node=tapNode else { throw AIControlFailure.unreadable }
                     try await Task.detached { try session.tapControlNode(x: node.x, y: node.y) }.value
                 case .home:
                     session.key(3)
@@ -790,6 +819,7 @@ struct AIControlTray: View {
                         try check(session)
                         activity=L("打开搜索结果失败","Could not open search results")
                         progress.toolResult="Android could not open the requested search results. Use a different route."
+                        sequenceStopped=true
                     }
                 case .openSettings:
                     guard let page=move.page,["main","storage"].contains(page) else { throw AIControlFailure.invalidAction }
@@ -798,6 +828,7 @@ struct AIControlTray: View {
                         try check(session)
                         activity=L("设置页面无法打开","Settings page unavailable")
                         progress.toolResult="This Android build could not open that Settings page directly. Use a different route."
+                        sequenceStopped=true
                     }
                 case .currentTime,.location,.calculate,.listFiles,.readFile,.writeFile:
                     guard let tool=AIControlTool(rawValue:move.action.rawValue) else { throw AIControlFailure.invalidAction }
@@ -805,6 +836,7 @@ struct AIControlTray: View {
                     catch {
                         activity=L("本机工具执行失败","Local tool failed")
                         progress.toolResult=(error as? AILocalTools.Failure)?.rawValue ?? "Could not access the requested workspace file."
+                        sequenceStopped=true
                     }
                 case .vibrate:
                     guard let duration = move.durationMs else { throw AIControlFailure.unreadable }
@@ -812,6 +844,7 @@ struct AIControlTray: View {
                     catch AIControlFailure.toolFailed {
                         activity = L("远端震动不可用","Remote vibration unavailable")
                         progress.toolResult = "The remote Android vibrator could not be used."
+                        sequenceStopped=true
                     }
                 case .mcp:
                     guard let id = move.tool, let (server, tool) = tools[id],
@@ -830,6 +863,7 @@ struct AIControlTray: View {
                     guard approved else {
                         activity = L("已拒绝 MCP 调用","MCP call declined")
                         progress.toolResult = "The user declined the MCP call."
+                        sequenceStopped=true
                         break
                     }
                     do {
@@ -847,6 +881,7 @@ struct AIControlTray: View {
                         try check(session)
                         activity = L("MCP 调用失败","MCP call failed")
                         progress.toolResult = "The MCP operation failed. It may have executed. Do not retry automatically."
+                        sequenceStopped=true
                     }
                 }
                 lastActionEnd = DispatchTime.now().uptimeNanoseconds
@@ -856,6 +891,8 @@ struct AIControlTray: View {
                     $0.progress=progress
                     if let activity { $0.activity.append(activity) }
                 }
+                if isSequence,!progress.toolResult.isEmpty { sequenceResults.append(actionRecord+": "+progress.toolResult) }
+                if isSequence && sequenceStopped { break }
                 if index < actions.count - 1 { continue }
                 if asleep && (move.action == .power || move.action == .display && move.on == true) {
                     for _ in 0..<5 {
@@ -866,7 +903,8 @@ struct AIControlTray: View {
                 } else if !progress.wantsImage { try await Task.sleep(nanoseconds: 400_000_000) }
             }
             if isSequence {
-                progress.toolResult="The planned actions were dispatched. Inspect the current state before repeating any action. "+progress.toolResult
+                let summary=sequenceStopped ? "The sequence stopped before running any remaining actions." : "The planned actions were dispatched."
+                progress.toolResult=([summary,"Inspect the current state before repeating any action."]+sequenceResults).joined(separator:"\n")
                 update(turn.id) { $0.progress=progress }
             }
         }
