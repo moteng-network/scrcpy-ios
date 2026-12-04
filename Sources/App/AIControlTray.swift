@@ -683,33 +683,53 @@ struct AIControlTray: View {
         var progress = turn.progress
         var navigationAttempts: [String:Int] = [:]
         var wakePending=false
+        var confirmObservation=false
         observe: while true {
             try check(session)
             let limit=stepLimit
             guard progress.step<=limit else { throw AIControlFailure.tooManySteps(limit) }
             status = L("正在读取远端界面…","Reading the Android screen…")
             let width = model.videoWidth, height = model.videoHeight
-            let (wakefulness,nodes) = await Task.detached {
-                let state=(try? session.controlWakefulness()) ?? "Unknown"
-                let nodes: [AIControlNode]
-                if state == "Asleep" || state == "Dozing" { nodes=[] }
-                else { nodes=(try? AIControlHierarchy.parse(session.readControlHierarchy())) ?? [] }
-                return (state,nodes)
-            }.value
+            if confirmObservation {
+                let delivered=await Task.detached { session.waitForControlDelivery() }.value
+                try check(session)
+                guard delivered else { throw AIControlFailure.unreadable }
+            }
+            let wakefulness=await Task.detached { (try? session.controlWakefulness()) ?? "Unknown" }.value
             try check(session)
             let asleep = wakefulness == "Asleep" || wakefulness == "Dozing"
-            let renderer = model.renderer
-            var jpeg: Data?
-            if imageAllowed && !asleep && (progress.wantsImage || nodes.isEmpty) {
-                jpeg = await Task.detached { renderer.latestJPEG() }.value
-                if width != model.videoWidth || height != model.videoHeight { continue }
+            var nodes: [AIControlNode] = []
+            var consistency = "unavailable"
+            if !asleep {
+                var previous: [AIControlNode]?
+                for sample in 0..<(confirmObservation ? 3 : 1) {
+                    if sample>0 { try await Task.sleep(nanoseconds:80_000_000) }
+                    nodes=await Task.detached { (try? AIControlHierarchy.parse(session.readControlHierarchy())) ?? [] }.value
+                    try check(session)
+                    if nodes.isEmpty { consistency="unavailable";break }
+                    if let previous,nodes==previous {
+                        consistency="stable"
+                        break
+                    }
+                    consistency=confirmObservation ? "changing" : "initial"
+                    previous=nodes
+                }
             }
+            let renderer=model.renderer
+            var frame: (data:Data,width:Int,height:Int)?
+            if imageAllowed && !asleep && (progress.wantsImage || nodes.isEmpty || consistency=="changing") {
+                frame=await Task.detached { renderer.latestJPEG() }.value
+            }
+            if width != model.videoWidth || height != model.videoHeight { continue }
+            confirmObservation=false
+            let jpeg=frame?.data
+            let frameSize=frame.map { "\nScreenshot: \($0.width) × \($0.height) pixels. Coordinates in point/swipe are normalized 0–1000 across the full frame." } ?? ""
             try check(session)
             let previousResult = progress.actionPending == true
                 ? "The previous action may have executed. Observe the current screen before repeating it."
                 : progress.toolResult
             let currentTask = "Task: \(turn.instruction)\(skillPrompt)"
-            let observation = "\nRemaining action steps: \(limit - progress.step + 1)\nAvailable actions:\n\(catalog)\nWakefulness: \(wakefulness)\nPhysical display off was requested by the app: \(model.remoteScreenOff)\nFrame attached: \(jpeg != nil)\nImages enabled: \(imageAllowed)\nRecent actions: \(progress.actions.suffix(5).joined(separator: ", "))\nLatest tool result: \(previousResult)\nUI nodes: "
+            let observation = "\nRemaining action steps: \(limit - progress.step + 1)\nAvailable actions:\n\(catalog)\nWakefulness: \(wakefulness)\nPhysical display off was requested by the app: \(model.remoteScreenOff)\nUIAutomator consistency: \(consistency)\nScreen stream: \(width) × \(height) pixels\nFrame attached: \(jpeg != nil)\(frameSize)\nImages enabled: \(imageAllowed)\nRecent actions: \(progress.actions.suffix(5).joined(separator: ", "))\nLatest tool result: \(previousResult)\nUI nodes: "
             let remaining = AIObservationBudget.availableBytes(prefix: currentTask + observation,
                 system: AIControlMove.instructions, model: modelOptions, sendsImage: jpeg != nil)
             let context = conversation.utf8.count <= remaining / 3 ? conversation : ""
@@ -764,6 +784,9 @@ struct AIControlTray: View {
                 }
                 let tapNode=move.action == .tap ? nodes.first(where: { $0.id==move.node }) : nil
                 if index > 0, move.action == .tap {
+                    let delivered=await Task.detached { session.waitForControlDelivery() }.value
+                    try check(session)
+                    guard delivered else { throw AIControlFailure.unreadable }
                     let current=await Task.detached {
                         (try? AIControlHierarchy.parse(session.readControlHierarchy())) ?? []
                     }.value
@@ -804,6 +827,7 @@ struct AIControlTray: View {
                 progress.step += 1
                 progress.wantsImage = false
                 progress.actionPending = true
+                confirmObservation=true
                 progress.toolResult = ""
                 let actionRecord: String
                 switch move.action {
@@ -940,7 +964,7 @@ struct AIControlTray: View {
                 if index < actions.count - 1 { continue }
                 if asleep && wakePending && (move.action == .power || move.action == .display) {
                     try await waitForInteractiveDisplay(session)
-                } else if !progress.wantsImage { try await Task.sleep(nanoseconds: 400_000_000) }
+                }
             }
             if isSequence {
                 let summary=sequenceStopped ? "The sequence stopped before running any remaining actions." : "The planned actions were dispatched."

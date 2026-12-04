@@ -54,14 +54,17 @@ public final class ScrcpySession {
         return ["Awake","Asleep","Dozing","Dreaming"].first { $0 == value } ?? "Unknown"
     }
 
-    public func awaitInteractiveDisplay() throws -> Bool {
+    public func waitForControlDelivery() -> Bool {
         let delivered=DispatchSemaphore(value:0)
         controlQueue.async { [weak self] in
-            defer { delivered.signal() }
             guard let self,let channel=self.lock.withValue({ self.control }) else { return }
-            try? channel.flush(timeout:1)
+            if (try? channel.flush(timeout:1)) != nil { delivered.signal() }
         }
-        guard delivered.wait(timeout:.now()+2) == .success else { return false }
+        return delivered.wait(timeout:.now()+2) == .success
+    }
+
+    public func awaitInteractiveDisplay() throws -> Bool {
+        guard waitForControlDelivery() else { return false }
         let command = #"""
         for attempt in 1 2 3 4 5 6 7 8 9 10 11 12; do
             power=$(dumpsys power 2>/dev/null)
@@ -79,7 +82,15 @@ public final class ScrcpySession {
 
     public func swipeOnDevice(x:Int,y:Int,toX:Int,toY:Int,landscape:Bool) throws {
         guard [x,y,toX,toY].allSatisfy({ (0...1000).contains($0) }) else { throw AIControlFailure.unreadable }
+        let swipeUp=y-toY>=200 && y-toY>abs(toX-x)
+        let dismissSwipeLock = swipeUp ? #"""
+        keyguard=$(dumpsys window policy 2>/dev/null | sed -n '/^[[:space:]]*KeyguardServiceDelegate[[:space:]]*$/,$p');
+        showing=$(printf '%s\n' "$keyguard" | sed -n 's/^[[:space:]]*showing=//p' | head -n 1);
+        secure=$(printf '%s\n' "$keyguard" | sed -n 's/^[[:space:]]*secure=//p' | head -n 1);
+        if [ "$showing" = true ] && [ "$secure" = false ]; then wm dismiss-keyguard </dev/null; exit $?; fi;
+        """# : ""
         let command = """
+        \(dismissSwipeLock)
         size=$(wm size </dev/null | tail -n 1); size=${size##*: }; w=${size%x*}; h=${size#*x};
         case "$w:$h" in *[!0-9:]*|:*|*:) exit 1;; esac;
         [ "$w" -gt 0 ] && [ "$h" -gt 0 ] || exit 1;
@@ -114,7 +125,7 @@ public final class ScrcpySession {
     public func readControlHierarchy() throws -> Data {
         let path = "/data/local/tmp/scrcpy-ios-ui-\(id)-\(UUID().uuidString).xml"
         let command = "trap 'rm -f \(path)' EXIT; trap 'exit' HUP INT TERM; uiautomator dump \(path) >/dev/null 2>&1 && cat \(path)"
-        return try controlShell(command, limit: 1_048_576)
+        return try controlShell(command,limit:1_048_576,readTimeout:3.5)
     }
 
     public func tapControlNode(x: Int, y: Int) throws {
@@ -128,7 +139,7 @@ public final class ScrcpySession {
         catch { throw AIControlFailure.toolFailed }
     }
 
-    private func controlShell(_ command: String, limit: Int) throws -> Data {
+    private func controlShell(_ command: String, limit: Int, readTimeout: TimeInterval = 10) throws -> Data {
         let adb = try lock.withValue {
             guard !closing, connected, !profile.viewOnly, let connection else { throw AIControlFailure.disconnected }
             return connection
@@ -136,7 +147,7 @@ public final class ScrcpySession {
         let marker = Data("\n__SCRCPY_AI_COMPLETE__\n".utf8)
         let stream = try adb.open("shell:(\(command)) && printf '\\n__SCRCPY_AI_COMPLETE__\\n'", timeout: 5)
         let timeout = DispatchWorkItem { stream.close() }
-        DispatchQueue.global().asyncAfter(deadline: .now() + 10, execute: timeout)
+        DispatchQueue.global().asyncAfter(deadline: .now() + readTimeout, execute: timeout)
         defer { timeout.cancel(); stream.close() }
         var output = Data()
         while let chunk = try? stream.readChunk() {

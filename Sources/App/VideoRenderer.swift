@@ -2,6 +2,7 @@ import Foundation
 import AVFoundation
 import VideoToolbox
 import CoreImage
+import ImageIO
 import ScrcpyCore
 
 final class VideoRenderer {
@@ -20,15 +21,20 @@ final class VideoRenderer {
     private let hevc: Bool
     private var stopped = false, decoded = false
     init(codec: String) { hevc = codec == "h265"; layer.videoGravity = .resizeAspect; layer.backgroundColor = CGColor(gray: 0, alpha: 1); overview.videoGravity = .resizeAspect }
-    func latestJPEG() -> Data? {
+    func latestJPEG() -> (data:Data,width:Int,height:Int)? {
         overviewLock.lock()
         let sample = latest
         overviewLock.unlock()
         guard let sample, let frame = CMSampleBufferGetImageBuffer(sample) else { return nil }
         let image = CIImage(cvPixelBuffer: frame)
         let factor = min(1, 1024 / max(image.extent.width, image.extent.height))
-        return Self.imageContext.jpegRepresentation(of: image.transformed(by: CGAffineTransform(scaleX: factor, y: factor)),
-            colorSpace: CGColorSpaceCreateDeviceRGB(), options: [:])
+        let resized=image.transformed(by:CGAffineTransform(scaleX:factor,y:factor))
+        guard let data=Self.imageContext.jpegRepresentation(of:resized,colorSpace:CGColorSpaceCreateDeviceRGB(),options:[:]),
+              let source=CGImageSourceCreateWithData(data as CFData,nil),
+              let properties=CGImageSourceCopyPropertiesAtIndex(source,0,nil) as? [String:Any],
+              let width=properties[kCGImagePropertyPixelWidth as String] as? Int,
+              let height=properties[kCGImagePropertyPixelHeight as String] as? Int else { return nil }
+        return (data,width,height)
     }
     func setOverviewVisible(_ visible: Bool) {
         overviewLock.lock()

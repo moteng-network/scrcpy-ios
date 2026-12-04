@@ -5,7 +5,7 @@ public enum AIControlFailure: Error {
     case tooManySteps(Int)
 }
 
-public struct AIControlNode: Encodable {
+public struct AIControlNode: Encodable, Equatable {
     public let id: Int
     public let text: String
     public let resource: String
