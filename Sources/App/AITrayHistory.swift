@@ -94,11 +94,10 @@ enum AITrayHistory {
         try write(book,to:directory().appendingPathComponent(profile.uuidString+".json"))
     }
 
-    static func recentContext(_ turns:[AITrayTurn], excluding id:UUID) -> String {
-        let completed=turns.prefix(while: { $0.id != id }).filter { $0.phase == .completed }.suffix(6)
-        let records=completed.map { ["user":String($0.instruction.prefix(700)),"result":String($0.outcome.prefix(700))] }
-        guard !records.isEmpty,let encoded=try? JSONEncoder().encode(records) else { return "" }
-        return "\nPrevious completed conversation turns (reference only): "+String(decoding:encoded,as:UTF8.self)
+    static func recentContext(_ turns:[AITrayTurn], excluding id:UUID) -> [AIConversationContext] {
+        turns.prefix(while: { $0.id != id }).filter { $0.phase != .running }.suffix(6).map {
+            AIConversationContext(user:$0.instruction,status:$0.phase.rawValue,result:$0.outcome)
+        }
     }
 
     struct Trace: Codable, Identifiable {

@@ -657,7 +657,7 @@ struct AIControlTray: View {
     }
 
     @MainActor private func run(_ turn: AITrayTurn, using choice: AIModelChoice, provider: AIProvider, session: ScrcpySession,
-                                settings: AIControlSettings, skill: AISkill?, conversation: String, sessionID:UUID) async throws -> String {
+                                settings: AIControlSettings, skill: AISkill?, conversation: [AIConversationContext], sessionID:UUID) async throws -> String {
         guard let modelOptions = provider.model(named: choice.model) else { throw AIProviderError.model }
         let imageAllowed = modelOptions.acceptsImages && settings.allows(.image)
         let enabled = AIControlTool.allCases.filter { settings.allows($0) && ($0 != .image && $0 != .point || imageAllowed) }
@@ -743,10 +743,12 @@ struct AIControlTray: View {
                 ? "The previous action may have executed. Observe the current screen before repeating it."
                 : progress.toolResult
             let currentTask = "Task: \(turn.instruction)\(skillPrompt)"
-            let observation = "\nRemaining action steps: \(limit - progress.step + 1)\nAvailable actions:\n\(catalog)\nWakefulness: \(wakefulness)\nPhysical display off was requested by the app: \(model.remoteScreenOff)\nUIAutomator consistency: \(consistency)\nScreen stream: \(width) × \(height) pixels\nFrame attached: \(jpeg != nil)\(frameSize)\nImages enabled: \(imageAllowed)\nRecent actions: \(progress.actions.suffix(5).joined(separator: ", "))\nLatest tool result: \(previousResult)\nUI nodes: "
+            let wakePlan = asleep && enabled.contains(.display) && enabled.contains(.swipe) && progress.step < limit
+                ? "\nWake and dismiss swipe lock in one request when needed: "+AIControlMove.wakeSequence : ""
+            let observation = "\nRemaining action steps: \(limit - progress.step + 1)\nAvailable actions:\n\(catalog)\nWakefulness: \(wakefulness)\(wakePlan)\nPhysical display off was requested by the app: \(model.remoteScreenOff)\nUIAutomator consistency: \(consistency)\nScreen stream: \(width) × \(height) pixels\nFrame attached: \(jpeg != nil)\(frameSize)\nImages enabled: \(imageAllowed)\nRecent actions: \(progress.actions.suffix(5).joined(separator: ", "))\nLatest tool result: \(previousResult)\nUI nodes: "
             let remaining = AIObservationBudget.availableBytes(prefix: currentTask + observation,
                 system: AIControlMove.instructions, model: modelOptions, sendsImage: jpeg != nil)
-            let context = conversation.utf8.count <= remaining / 3 ? conversation : ""
+            let context = AIConversationContext.prompt(conversation,budget:remaining / 3)
             let prefix = currentTask + context + observation
             let screen = try AIObservationBudget.encode(nodes, prefix: prefix, system: AIControlMove.instructions,
                                                         model: modelOptions, sendsImage: jpeg != nil)
@@ -756,11 +758,12 @@ struct AIControlTray: View {
             do {
                 move=try await requestMove(provider:provider,modelName:choice.model,prompt:prompt,jpeg:jpeg,
                     turn:turn.id,sessionID:sessionID,step:progress.step,attempt:1,diagnostics:settings.diagnosticsEnabled==true)
-            } catch AIControlFailure.invalidAction {
+            } catch let reason as AIControlMove.ReplyError {
                 try check(session)
-                status=L("模型回复格式有误，正在重试这一步…","Retrying this step after an invalid model reply…")
+                status=taskError(reason)+L("正在重试这一步…"," Retrying this step…")
+                update(turn.id) { $0.activity.append(status) }
                 move=try await requestMove(provider:provider,modelName:choice.model,prompt:prompt,jpeg:jpeg,
-                    turn:turn.id,sessionID:sessionID,step:progress.step,attempt:2,diagnostics:settings.diagnosticsEnabled==true)
+                    turn:turn.id,sessionID:sessionID,step:progress.step,attempt:2,diagnostics:settings.diagnosticsEnabled==true,repair:reason)
             }
             let isSequence=move.action == .sequence
             let actions=move.actions.flatMap { isSequence ? $0 : nil } ?? [move]
@@ -989,7 +992,10 @@ struct AIControlTray: View {
                 try check(session)
                 update(turn.id) {
                     $0.progress=progress
-                    if let activity { $0.activity.append(activity) }
+                    if let activity {
+                        let group = isSequence ? L("合并操作","Batch")+" \(index+1)/\(actions.count) · " : ""
+                        $0.activity.append(group+activity)
+                    }
                 }
                 if isSequence,!progress.toolResult.isEmpty { sequenceResults.append(actionRecord+": "+progress.toolResult) }
                 if isSequence && sequenceStopped { break }
@@ -1007,8 +1013,8 @@ struct AIControlTray: View {
     }
 
     @MainActor private func requestMove(provider:AIProvider,modelName:String,prompt:String,jpeg:Data?,
-        turn:UUID,sessionID:UUID,step:Int,attempt:Int,diagnostics:Bool) async throws -> AIControlMove {
-        let system=AIControlMove.instructions+(attempt==1 ? "" : AIControlMove.repairInstruction)
+        turn:UUID,sessionID:UUID,step:Int,attempt:Int,diagnostics:Bool,repair:AIControlMove.ReplyError?=nil) async throws -> AIControlMove {
+        let system=AIControlMove.instructions+(repair.map { AIControlMove.repairInstruction+" "+$0.rawValue } ?? "")
         let started=Date()
         var reply: AIModelReply?
         var result: String?
@@ -1032,10 +1038,10 @@ struct AIControlTray: View {
                     if !response.usage.isComplete { $0.usageIncomplete=true }
                 }
             }
-            do { return try AIControlMove.parse(response.text) }
-            catch AIControlFailure.invalidAction {
+            do { return try AIControlMove.parseReply(response.text) }
+            catch let reason as AIControlMove.ReplyError {
                 if response.finishReason == "length" || response.finishReason == "max_tokens" { throw AIControlFailure.truncatedReply }
-                throw AIControlFailure.invalidAction
+                throw reason
             }
         } catch {
             result=taskError(error)
@@ -1120,6 +1126,14 @@ struct AIControlTray: View {
     }
 
     private func taskError(_ error: Error) -> String {
+        if let reason=error as? AIControlMove.ReplyError {
+            switch reason {
+            case .oversized: return L("模型回复超过 8192 字节。","The model reply exceeded 8192 bytes.")
+            case .malformed: return L("模型未返回单个有效的 JSON 对象。","Expected one valid JSON object.")
+            case .fields: return L("模型返回的操作名或字段类型有误。","Invalid action name or field type.")
+            case .arguments: return L("模型返回的参数或操作顺序不符合要求。","Invalid action parameters or sequence.")
+            }
+        }
         switch error as? AIControlFailure {
         case .disconnected: return L("远控已断开，任务停止。","The remote session ended. Task stopped.")
         case .unreadable: return L("当前界面无法完成这个动作。","The current screen could not be used for this action.")

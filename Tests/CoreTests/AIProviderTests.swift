@@ -2,6 +2,39 @@ import XCTest
 @testable import ScrcpyCore
 
 final class AIProviderTests: XCTestCase {
+    func testCorrectionAfterStoppedTaskKeepsGoalUnderBudget() throws {
+        let goal="元旦在上海两个人去哪玩"
+        let turns=[AIConversationContext(user:"older",status:"completed",result:String(repeating:"x",count:700)),
+                   AIConversationContext(user:goal,status:"stopped",result:"cancelled"),
+                   AIConversationContext(user:"指的是明年的元旦",status:"failed",result:"error")]
+        let prompt=AIConversationContext.prompt(turns,budget:200)
+        XCTAssertTrue(prompt.contains(goal))
+        XCTAssertTrue(prompt.contains("stopped"))
+        XCTAssertTrue(prompt.contains("指的是明年的元旦"))
+        XCTAssertFalse(prompt.contains("result"))
+        XCTAssertLessThanOrEqual(prompt.utf8.count,200)
+        XCTAssertEqual(AIConversationContext.prompt(turns,budget:1),"")
+        XCTAssertEqual(AIConversationContext.prompt([],budget:300),"")
+    }
+
+    func testActionReplyReasons() {
+        let cases:[(String,AIControlMove.ReplyError)] = [
+            ("plain text",.malformed), (#"{"action":"unknown"}"#,.fields),
+            (#"{"action":"tap","node":0}"#,.arguments), (String(repeating:"a",count:8193),.oversized)
+        ]
+        for (reply,reason) in cases {
+            XCTAssertThrowsError(try AIControlMove.parseReply(reply)) {
+                XCTAssertEqual($0 as? AIControlMove.ReplyError,reason)
+            }
+        }
+    }
+
+    func testWakeSequenceExample() throws {
+        let move=try AIControlMove.parse(AIControlMove.wakeSequence)
+        XCTAssertEqual(move.actions?.map(\.action),[.display,.swipe])
+        XCTAssertEqual(move.actions?.first?.on,true)
+    }
+
     private func provider(_ name: String, models: [String]) -> AIProvider {
         var value = AIProvider()
         value.name = name
