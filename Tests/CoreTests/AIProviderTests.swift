@@ -17,6 +17,55 @@ final class AIProviderTests: XCTestCase {
         XCTAssertEqual(AIConversationContext.prompt([],budget:300),"")
     }
 
+    @MainActor func testRateLimitAndTruncationRecoverOnSameStep() async throws {
+        var delays=[Int]()
+        let move=try await AIModelRetry.run { attempt,repair in
+            switch attempt {
+            case 1: throw AIProviderError.status(429)
+            case 2,3:
+                let reply=AIModelReply(text:#"{"action":"home"}"#,finishReason:attempt == 2 ? "length" : "max_tokens",usage:AIModelUsage())
+                return try reply.action()
+            default:
+                XCTAssertTrue(repair.contains("truncated"))
+                return try AIControlMove.parseReply(#"{"action":"back"}"#)
+            }
+        } onRetry: { _,_,delay in delays.append(delay) }
+        XCTAssertEqual(delays,[0,0,0])
+        XCTAssertEqual(move.action,.back)
+    }
+
+    @MainActor func testRetryExhaustionAndCancellation() async {
+        var calls=0
+        do {
+            _=try await AIModelRetry.run { _,_ in
+                calls += 1
+                throw AIProviderError.status(429,retryAfter:0)
+            } onRetry: { _,_,_ in }
+            XCTFail()
+        } catch { guard case AIProviderError.status(429,_)=error else { return XCTFail() } }
+        XCTAssertEqual(calls,4)
+        do {
+            _=try await AIModelRetry.run { _,_ in
+                calls += 1
+                throw URLError(.timedOut)
+            } onRetry: { _,_,_ in throw CancellationError() }
+            XCTFail()
+        } catch { XCTAssertTrue(error is CancellationError) }
+        XCTAssertEqual(calls,5)
+    }
+
+    func testRetryTimingAndPermanentFailures() {
+        XCTAssertEqual(AIModelRetry.retryAfter(" 12 "),12)
+        XCTAssertEqual(AIModelRetry.retryAfter("Thu, 01 Jan 1970 00:00:10 GMT",now:Date(timeIntervalSince1970:2)),8)
+        XCTAssertNil(AIModelRetry.retryAfter("-2"))
+        XCTAssertEqual(AIModelRetry.delay(AIProviderError.status(429,retryAfter:9),retry:1),9)
+        XCTAssertEqual((1...3).map { AIModelRetry.delay(URLError(.timedOut),retry:$0) },[1,2,4])
+        XCTAssertEqual(AIModelRetry.delay(AIProviderError.status(503),retry:2),2)
+        XCTAssertNil(AIModelRetry.delay(AIProviderError.status(401),retry:1))
+        XCTAssertNil(AIModelRetry.delay(URLError(.cancelled),retry:1))
+        XCTAssertNil(AIModelRetry.delay(AIControlFailure.disconnected,retry:1))
+    }
+
     func testActionReplyReasons() {
         let cases:[(String,AIControlMove.ReplyError)] = [
             ("plain text",.malformed), (#"{"action":"unknown"}"#,.fields),

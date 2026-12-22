@@ -15,7 +15,7 @@ func aiErrorMessage(_ error: Error) -> String {
     case .context: return L("任务和工具定义超出模型的上下文设置。","The task and tool definitions exceed the configured model context.")
     case .credentials: return L("无法访问本机安全存储。","Could not access secure storage on this device.")
     case .response: return L("模型返回了无法读取的结果。","The model returned an unreadable response.")
-    case .status(let code):
+    case .status(let code,_):
         return L("模型接口返回 HTTP ","The model API returned HTTP ") + String(code)
     case nil: return L("操作失败，请检查连接后重试。","The operation failed. Check the connection and try again.")
     }

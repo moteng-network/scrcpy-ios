@@ -754,17 +754,20 @@ struct AIControlTray: View {
                                                         model: modelOptions, sendsImage: jpeg != nil)
             let prompt = prefix + screen
             status=L("正在向模型请求下一步…","Asking the model for the next action…")
-            let move: AIControlMove
-            do {
-                move=try await requestMove(provider:provider,modelName:choice.model,prompt:prompt,jpeg:jpeg,
-                    turn:turn.id,sessionID:sessionID,step:progress.step,attempt:1,diagnostics:settings.diagnosticsEnabled==true)
-            } catch let reason as AIControlMove.ReplyError {
+            let move=try await AIModelRetry.run { attempt,repair in
                 try check(session)
-                status=taskError(reason)+L("正在重试这一步…"," Retrying this step…")
+                return try await requestMove(provider:provider,modelName:choice.model,prompt:prompt,jpeg:jpeg,
+                    turn:turn.id,sessionID:sessionID,step:progress.step,attempt:attempt,diagnostics:settings.diagnosticsEnabled==true,repair:repair)
+            } onRetry: { error,retry,seconds in
+                try check(session)
+                let count="\(retry)/\(AIModelRetry.limit)"
+                let message = seconds > 0
+                    ? L("\(seconds) 秒后重试 \(count)","Retry \(count) in \(seconds)s")
+                    : L("正在重试 \(count)","Retrying \(count)")
+                status=taskError(error)+" · "+message
                 update(turn.id) { $0.activity.append(status) }
-                move=try await requestMove(provider:provider,modelName:choice.model,prompt:prompt,jpeg:jpeg,
-                    turn:turn.id,sessionID:sessionID,step:progress.step,attempt:2,diagnostics:settings.diagnosticsEnabled==true,repair:reason)
             }
+            try check(session)
             let isSequence=move.action == .sequence
             let actions=move.actions.flatMap { isSequence ? $0 : nil } ?? [move]
             if isSequence {
@@ -1013,8 +1016,8 @@ struct AIControlTray: View {
     }
 
     @MainActor private func requestMove(provider:AIProvider,modelName:String,prompt:String,jpeg:Data?,
-        turn:UUID,sessionID:UUID,step:Int,attempt:Int,diagnostics:Bool,repair:AIControlMove.ReplyError?=nil) async throws -> AIControlMove {
-        let system=AIControlMove.instructions+(repair.map { AIControlMove.repairInstruction+" "+$0.rawValue } ?? "")
+        turn:UUID,sessionID:UUID,step:Int,attempt:Int,diagnostics:Bool,repair:String) async throws -> AIControlMove {
+        let system=AIControlMove.instructions+repair
         let started=Date()
         var reply: AIModelReply?
         var result: String?
@@ -1038,11 +1041,7 @@ struct AIControlTray: View {
                     if !response.usage.isComplete { $0.usageIncomplete=true }
                 }
             }
-            do { return try AIControlMove.parseReply(response.text) }
-            catch let reason as AIControlMove.ReplyError {
-                if response.finishReason == "length" || response.finishReason == "max_tokens" { throw AIControlFailure.truncatedReply }
-                throw reason
-            }
+            return try response.action()
         } catch {
             result=taskError(error)
             throw error
@@ -1139,8 +1138,7 @@ struct AIControlTray: View {
         case .unreadable: return L("当前界面无法完成这个动作。","The current screen could not be used for this action.")
         case .displayNotReady: return L("远端屏幕还未就绪，已暂停后续操作。","The remote display was not ready. Remaining actions were paused.")
         case .invalidAction: return L("模型没有返回有效的操作。","The model did not return a valid action.")
-        case .truncatedReply: return L("模型回复因输出上限被截断，请检查模型的输出上限后重试。",
-                                       "The output limit truncated the reply. Check the model's output limit and retry.")
+        case .truncatedReply: return L("模型回复达到输出上限，内容被截断。","The output limit truncated the reply.")
         case .stalled: return L("界面没有变化，已停止重复操作。","The screen did not change. Repeated actions were stopped.")
         case .imageUnavailable: return L("界面信息不足，当前模型或连接无法提供图像。","More screen detail is needed, but image input is unavailable.")
         case .tooManySteps: return L("已达到单次任务的步数上限。","The task reached its step limit.")

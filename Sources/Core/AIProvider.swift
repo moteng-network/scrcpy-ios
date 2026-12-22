@@ -178,7 +178,67 @@ public struct AIProviders: Codable {
 }
 
 public enum AIProviderError: Error {
-    case configuration, model, context, address, credentials, response, status(Int)
+    case configuration, model, context, address, credentials, response, status(Int, retryAfter:Int? = nil)
+}
+
+public enum AIModelRetry {
+    public static let limit=3
+
+    public static func retryAfter(_ header:String?, now:Date=Date()) -> Int? {
+        guard let value=header?.trimmingCharacters(in:.whitespacesAndNewlines) else { return nil }
+        if let seconds=Int(value) { return seconds >= 0 ? seconds : nil }
+        let format=DateFormatter()
+        format.locale=Locale(identifier:"en_US_POSIX")
+        format.timeZone=TimeZone(secondsFromGMT:0)
+        format.dateFormat="EEE, dd MMM yyyy HH:mm:ss z"
+        guard let date=format.date(from:value) else { return nil }
+        return max(0,Int(ceil(date.timeIntervalSince(now))))
+    }
+
+    static func delay(_ error:Error, retry:Int) -> Int? {
+        let backoff=1 << (retry-1)
+        if case let AIProviderError.status(code,after)=error {
+            guard code == 429 || code == 408 || (500...599).contains(code) else { return nil }
+            return after ?? (code == 429 && retry == 1 ? 0 : backoff)
+        }
+        if case AIProviderError.response=error { return backoff }
+        if let network=error as? URLError {
+            switch network.code {
+            case .timedOut,.networkConnectionLost,.cannotConnectToHost,.cannotFindHost,
+                 .dnsLookupFailed,.notConnectedToInternet,.badServerResponse: return backoff
+            default: return nil
+            }
+        }
+        if error is AIControlMove.ReplyError { return 0 }
+        if case AIControlFailure.truncatedReply=error { return 0 }
+        return nil
+    }
+
+    @MainActor public static func run(
+        request: (Int,String) async throws -> AIControlMove,
+        onRetry: (Error,Int,Int) throws -> Void
+    ) async throws -> AIControlMove {
+        var attempt=1
+        var repair=""
+        while true {
+            try Task.checkCancellation()
+            do { return try await request(attempt,repair) }
+            catch {
+                try Task.checkCancellation()
+                guard attempt <= limit, let seconds=delay(error,retry:attempt) else { throw error }
+                if case AIControlFailure.truncatedReply=error {
+                    repair="\nOutput was truncated. Return one short complete JSON action. Keep done.text concise. No explanation or Markdown."
+                } else if let reason=error as? AIControlMove.ReplyError {
+                    repair=AIControlMove.repairInstruction+" "+reason.rawValue
+                }
+                try onRetry(error,attempt,seconds)
+                if seconds > 0 {
+                    try await Task.sleep(for:.seconds(seconds))
+                }
+                attempt += 1
+            }
+        }
+    }
 }
 
 public struct AIModelUsage: Codable, Equatable {
@@ -206,6 +266,11 @@ public struct AIModelReply {
     public let text: String
     public let finishReason: String?
     public let usage: AIModelUsage
+
+    public func action() throws -> AIControlMove {
+        if finishReason == "length" || finishReason == "max_tokens" { throw AIControlFailure.truncatedReply }
+        return try AIControlMove.parseReply(text)
+    }
 }
 
 public enum AIProviderRequest {
@@ -257,7 +322,7 @@ public enum AIProviderRequest {
     }
 
     public static func reply(_ data: Data, protocol kind: AIProviderProtocol) throws -> AIModelReply {
-        guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw AIProviderError.response }
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw AIProviderError.response }
         let usage=object["usage"] as? [String:Any] ?? [:]
         func count(_ value:Any?) -> Int? {
             guard let n=value as? Int,n>=0 else {return nil}
