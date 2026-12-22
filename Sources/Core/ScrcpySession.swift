@@ -87,8 +87,7 @@ public final class ScrcpySession {
         let scid = String(format: "%08x", UInt32.random(in: 1...0x7fffffff))
         let command = "CLASSPATH=\(videoPath) app_process / com.genymobile.scrcpy.Server 5.0.1 scid=\(scid) tunnel_forward=true audio=false video=true cleanup=true clipboard_autosync=false power_on=true max_size=\(profile.maxSize) video_bit_rate=\(profile.bitrate * 1000000) max_fps=\(profile.fps) video_codec=\(profile.codec) control=\(!profile.viewOnly) stay_awake=false"
         let shell = try adb.open("shell:" + owned(command)); lock.withValue { videoShell = shell }; drain(shell, name: "Video")
-        let video = try openSocket(adb, name: "scrcpy_" + scid)
-        guard try video.read(1)[0] == 0 else { throw ScrcpyError.message("Invalid video handshake") }
+        let video = try openSocket(adb, name: "scrcpy_" + scid, dummyByte: true)
         if !profile.viewOnly {
             let channel = try adb.open("localabstract:scrcpy_" + scid)
             lock.withValue { control = channel }
@@ -114,10 +113,20 @@ public final class ScrcpySession {
             if !frame.config && lock.withValue({ !rendered }) { lock.withValue { rendered = true }; onReady?(name) }
         }
     }
-    private func openSocket(_ adb: AdbConnection, name: String) throws -> AdbStream {
+    /// Some ADB daemons (e.g. altdb) acknowledge OPEN before connecting and send CLSE when the socket
+    /// does not exist yet, like `adb forward`. scrcpy's tunnel_forward dummy byte tells a real
+    /// connection apart, so read it inside the retry loop, as the desktop client does.
+    private func openSocket(_ adb: AdbConnection, name: String, dummyByte: Bool = false) throws -> AdbStream {
         for _ in 0..<100 {
             guard active else { throw ScrcpyError.message("Cancelled") }
-            if let stream = try? adb.open("localabstract:" + name, timeout: 1) { return stream }
+            if let stream = try? adb.open("localabstract:" + name, timeout: 1) {
+                guard dummyByte else { return stream }
+                if let first = try? stream.read(1) {
+                    guard first[0] == 0 else { stream.close(); throw ScrcpyError.message("Invalid scrcpy handshake") }
+                    return stream
+                }
+                stream.close()
+            }
             Thread.sleep(forTimeInterval: 0.08)
         }
         throw ScrcpyError.message("Remote service did not create its socket")
@@ -175,13 +184,13 @@ public final class ScrcpySession {
         do {
             let scid = String(format: "%08x", UInt32.random(in: 1...0x7fffffff))
             shell = try adb.open("shell:" + owned("CLASSPATH=\(serverPath) app_process / com.genymobile.scrcpy.Server 5.0.1 scid=\(scid) tunnel_forward=true video=false audio=true audio_codec=aac control=false cleanup=false send_device_meta=false"))
-            drain(shell!, name: "Audio"); stream = try openSocket(adb, name: "scrcpy_" + scid)
+            drain(shell!, name: "Audio"); stream = try openSocket(adb, name: "scrcpy_" + scid, dummyByte: true)
             let committed = lock.withValue { () -> Bool in guard !closing && audioEpoch == epoch && profile.forwardAudio else { return false }; audioShell = shell; audioStream = stream; return true }
             guard committed else { shell?.close(); stream?.close(); return }
             let input = stream!
             Thread.detachNewThread { [weak self] in
                 do {
-                    guard try input.read(1)[0] == 0, try input.read(4).uint32BE() == 0x00616163 else { throw ScrcpyError.message("Remote audio requires Android 11+ and an unlocked device") }
+                    guard try input.read(4).uint32BE() == 0x00616163 else { throw ScrcpyError.message("Remote audio requires Android 11+ and an unlocked device") }
                     while self?.audioCurrent(epoch) == true {
                         let header = try input.read(12), length = header.uint32BE(8)
                         guard length > 0 && length <= 1024 * 1024 else { throw ScrcpyError.message("Invalid audio frame") }

@@ -15,8 +15,7 @@ public struct AdbPacket {
     public static func decode(header: Data, payload: Data) throws -> AdbPacket {
         guard header.count == 24, header.uint32LE(20) == header.uint32LE(0) ^ 0xffffffff,
               header.uint32LE(12) == payload.count, payload.count <= 1024 * 1024 else { throw ScrcpyError.message("Invalid ADB packet") }
-        let checksum = header.uint32LE(16)
-        guard checksum == payload.reduce(UInt32(0), { $0 &+ UInt32($1) }) else { throw ScrcpyError.message("Invalid ADB checksum") }
+        // Like AOSP check_header, ignore data_check: peers with A_VERSION_SKIP_CHECKSUM (e.g. altdb) send 0.
         return AdbPacket(command: header.uint32LE(), arg0: header.uint32LE(4), arg1: header.uint32LE(8), payload: payload)
     }
     private init(command: UInt32, arg0: UInt32, arg1: UInt32, payload: Data) { self.command = command; self.arg0 = arg0; self.arg1 = arg1; self.payload = payload }
