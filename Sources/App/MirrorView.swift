@@ -6,6 +6,7 @@ struct MirrorView: View {
     @Binding var ai: AITrayPresentation
     @State private var confirmDisconnect = false
     @State private var aiShortcutRect = CGRect.zero
+    @State private var windowLandscape: Bool?
     private func icon(_ symbol: String, name: String, id: String, width: CGFloat = 42, action: @escaping () -> Void) -> some View {
         Button(action:action) { Image(systemName:symbol).font(.system(size:19,weight:.medium)).frame(width:width,height:42).foregroundStyle(id == "keyboard" && model.keyboardVisible ? Theme.accent : .white).background(Theme.card).clipShape(RoundedRectangle(cornerRadius:10)) }.accessibilityLabel(name).accessibilityIdentifier(id)
     }
@@ -36,7 +37,7 @@ struct MirrorView: View {
     }
     var body: some View {
         GeometryReader { geometry in
-            let landscape = geometry.size.width > geometry.size.height
+            let landscape = windowLandscape ?? (geometry.size.width > geometry.size.height)
             VStack(spacing:0) {
                 if model.notice != nil { NoticeBanner(model:model).padding(.horizontal,10).padding(.bottom,6) }
                 if landscape {
@@ -61,7 +62,14 @@ struct MirrorView: View {
             .padding(.top,landscape ? 0 : max(0,24-geometry.safeAreaInsets.top))
             .onAppear { model.orientation(landscape) }
             .onChange(of:landscape) { model.orientation($0) }
-        }.background(Color.black)
+        }
+        .background {
+            // The keyboard can make the remaining portrait area wider than tall.
+            // Keep the same canvas and its presented sheets while typing.
+            Color.black
+                .onGeometryChange(for:Bool.self,of:{ $0.size.width > $0.size.height }) { windowLandscape=$0 }
+                .ignoresSafeArea(.keyboard)
+        }
             .overlay {
                 if confirmDisconnect {
                     ConfirmCard(title: L("断开连接？", "Disconnect?"),

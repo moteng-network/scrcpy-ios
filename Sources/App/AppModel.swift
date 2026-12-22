@@ -93,15 +93,27 @@ private final class ProfileStore {
         if CommandLine.arguments.contains("--ui-test-mirror") {
             active = true; ready = true; status = "Preview"; profile.forwardAudio = false
             profile.viewOnly = CommandLine.arguments.contains("--ui-test-view-only")
-            if CommandLine.arguments.contains("--ui-test-ai-failure"), env["SCRCPY_AI_TEST_STORE"] != nil {
+            let sample = CommandLine.arguments.contains("--ui-test-ai-sample")
+            if (sample || CommandLine.arguments.contains("--ui-test-ai-failure")), env["SCRCPY_AI_TEST_STORE"] != nil {
                 var provider=AIProvider()
-                provider.name="UI test";provider.baseURL="https://example.invalid"
-                provider.models=[AIProviderModel(name:"fixture")]
+                provider.baseURL="https://example.invalid"
+                var turn: AITrayTurn
+                if sample {
+                    provider.name="示例服务"
+                    provider.models=[AIProviderModel(name:"Demo Pro"), AIProviderModel(name:"Demo Mini")]
+                    turn=AITrayTurn(instruction:"手机还剩多少存储空间？",skillID:nil)
+                    turn.phase = .completed
+                    turn.outcome="还剩 46.8 GB，共 128 GB。照片和视频占用最多，约 37 GB。可以先清理下载目录里不再需要的文件。"
+                    turn.activity=["打开存储设置","读取存储空间"]
+                } else {
+                    provider.name="UI test"
+                    provider.models=[AIProviderModel(name:"fixture")]
+                    turn=AITrayTurn(instruction:"Search for tomorrow's weather",skillID:nil)
+                    turn.phase = .failed
+                    turn.activity=(1...16).map { "Clicked item \($0)" }
+                    turn.outcome="The model did not return a valid action."
+                }
                 try? aiProviders.save(provider)
-                var turn=AITrayTurn(instruction:"Search for tomorrow's weather",skillID:nil)
-                turn.phase = .failed
-                turn.activity=(1...16).map { "Clicked item \($0)" }
-                turn.outcome="The model did not return a valid action."
                 turn.sentAt=Date(timeIntervalSinceNow:-12);turn.finishedAt=Date();turn.elapsed=12
                 turn.usage=AIModelUsage(input:18,cached:5,output:7)
                 var book=AITrayBook()

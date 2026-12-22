@@ -166,6 +166,7 @@ private struct AIProviderEditor: View {
     }
 
     private var providerForm: some View {
+        let needsInput = draft.models.isEmpty || draft.name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty
         let existing = store.configuration.providers.contains(where: { $0.id == draft.id })
         return SheetPanel(title: existing ? L("编辑提供商","Edit provider") : L("添加提供商","Add provider"),
                    subtitle: "", model: model, alignToBottom: false) {
@@ -214,8 +215,7 @@ private struct AIProviderEditor: View {
             HStack {
                 Button(L("取消","Cancel"), action: close).buttonStyle(AppButton())
                 Button(L("保存","Save"), action: save).buttonStyle(AppButton(primary: true))
-                    .disabled(draft.models.isEmpty || draft.name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
-                    .opacity(draft.models.isEmpty || draft.name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty ? 0.45 : 1)
+                    .disabled(needsInput).opacity(needsInput ? 0.45 : 1)
                     .accessibilityIdentifier("aiProviderSave")
             }
         }
@@ -275,6 +275,7 @@ private struct AIProviderModelEditor: View {
     }
 
     var body: some View {
+        let missingID = draft.name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty
         SheetPanel(title: existing ? L("编辑模型","Edit model") : L("添加模型","Add model"), subtitle: "", model: app, alignToBottom: false) {
             VStack(alignment: .leading, spacing: 14) {
                 Text(L("模型 ID","Model ID")).font(.subheadline.weight(.semibold))
@@ -286,7 +287,7 @@ private struct AIProviderModelEditor: View {
                 } label: {
                     Label(testing == nil ? L("测试连接","Test connection") : L("正在测试…","Testing…"),
                           systemImage: "network")
-                }.buttonStyle(AppButton()).disabled(testing != nil || draft.name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+                }.buttonStyle(AppButton()).disabled(testing != nil || missingID)
                     .accessibilityIdentifier("aiModelTest")
                 if let testMessage {
                     Text(testMessage).font(.footnote).foregroundStyle(testSucceeded ? Theme.accent : .red)
@@ -321,7 +322,7 @@ private struct AIProviderModelEditor: View {
         } footer: {
             HStack {
                 Button(L("取消","Cancel"), action: close).buttonStyle(AppButton())
-                Button(L("保存","Save")) { apply(draft) }.buttonStyle(AppButton(primary: true)).accessibilityIdentifier("aiModelSave")
+                Button(L("保存","Save")) { apply(draft) }.buttonStyle(AppButton(primary: true)).disabled(missingID).opacity(missingID ? 0.45 : 1).accessibilityIdentifier("aiModelSave")
             }
         }
         .onChange(of:draft.name) { _ in testing?.cancel();testMessage=nil }

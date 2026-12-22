@@ -372,6 +372,48 @@ final class TrayLayoutUITests: XCTestCase {
         XCTAssertTrue(delete.waitForNonExistence(timeout:5))
     }
 
+    func testAIConversationDraftAndModelSwitch() {
+        let app=XCUIApplication()
+        app.launchArguments=["--ui-test-mirror","--ui-test-reset","--ui-test-ai","--ui-test-ai-sample","-language","zh","-AppleLanguages","(zh-Hans)","-AppleLocale","zh_CN"]
+        app.launchEnvironment["SCRCPY_AI_TEST_STORE"]=UUID().uuidString
+        app.launch()
+        app.buttons["runtimeSettings"].tap()
+        let ai=app.buttons["aiControl"]
+        XCTAssertTrue(ai.waitForExistence(timeout:5))
+        if !ai.isHittable { app.swipeUp() }
+        ai.tap()
+        let history=app.buttons["aiHistory"]
+        XCTAssertTrue(history.waitForExistence(timeout:8))
+        snapshot("zh-summary")
+        history.tap()
+        snapshot("zh-expanded")
+        let picker=app.buttons["aiModelPicker"]
+        picker.tap()
+        app.buttons["Demo Mini"].tap()
+        XCTAssertTrue(picker.label.contains("Demo Mini"))
+        app.buttons["aiTrayNewConversation"].tap()
+        app.buttons["aiExampleStorage"].tap()
+        let editor=app.textViews["aiTask"]
+        let draft=editor.value as? String
+        XCTAssertTrue(draft?.contains("存储") == true)
+        let sessions=app.buttons["aiConversations"]
+        sessions.tap()
+        let rows=app.buttons.matching(identifier:"aiConversationRow")
+        XCTAssertTrue(rows.firstMatch.waitForExistence(timeout:5))
+        snapshot("zh-sessions")
+        rows.matching(NSPredicate(format:"label CONTAINS %@", "手机")).firstMatch.tap()
+        XCTAssertTrue(history.waitForExistence(timeout:5))
+        sessions.tap()
+        rows.matching(NSPredicate(format:"label CONTAINS %@", "新会话")).firstMatch.tap()
+        XCTAssertTrue(editor.waitForExistence(timeout:5))
+        XCTAssertEqual(editor.value as? String,draft)
+        XCTAssertFalse(app.buttons["aiTaskStop"].exists)
+        app.buttons["aiTrayOptions"].tap()
+        app.buttons["AI 控制设置"].tap()
+        XCTAssertTrue(app.buttons["aiToolSettings"].waitForExistence(timeout:6))
+        snapshot("zh-settings")
+    }
+
     func testAIHiddenByDefault() {
         let app = launch(mirror:true)
         XCTAssertTrue(app.buttons["runtimeSettings"].waitForExistence(timeout: 10))

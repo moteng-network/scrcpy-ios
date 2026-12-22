@@ -54,6 +54,7 @@ struct AIControlTray: View {
         AIControlSettings.validStepLimit(book.active.stepLimit) ?? store.configuration.control.effectiveStepLimit
     }
     @State private var historyExpanded = false
+    @State private var historyContentHeight: CGFloat?
     @State private var voiceMode = false
     @State private var providers = false
     @State private var selectedSkill: UUID?
@@ -120,7 +121,7 @@ struct AIControlTray: View {
             AIProviderSettings(model:model,store:store).presentationDetents([.large])
         }
         .sheet(item:$detail) { turn in
-            AITurnDetails(model:model,turn:turn).presentationDetents([.medium,.large])
+            AITurnDetails(model:model,turn:turn).presentationDetents([.large])
         }
         .sheet(isPresented: $providers) {
             AIControlSettingsView(model: model, store: store).presentationDetents([.large])
@@ -230,6 +231,7 @@ struct AIControlTray: View {
 
     private func changedConversation() {
         previewTurn=nil
+        historyContentHeight=nil
         status=""
         instruction=drafts[book.active.id] ?? ""
         selectedSkill=nil
@@ -441,7 +443,8 @@ struct AIControlTray: View {
                         LazyVStack(alignment:.leading, spacing:14) {
                             ForEach(turns) { turn in historyRow(turn).id(turn.id) }
                         }
-                    }.frame(maxHeight:height)
+                        .onGeometryChange(for:CGFloat.self,of:{ $0.size.height }) { historyContentHeight=$0 }
+                    }.frame(maxHeight:min(height,historyContentHeight ?? height))
                     .onAppear { if let last=turns.last { scroll.scrollTo(last.id,anchor:.bottom) } }
                     .onChange(of:turns.count) { _ in if let last=turns.last { scroll.scrollTo(last.id,anchor:.bottom) } }
                 }

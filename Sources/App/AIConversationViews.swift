@@ -46,7 +46,7 @@ struct AIConversationPicker: View {
             HStack {
                 Button(L("完成","Done")) { dismiss() }.buttonStyle(AppButton())
                 Button { create();dismiss() } label: {
-                    Label(L("新建会话","New conversation"),systemImage:"plus")
+                    Label(L("新建会话","New chat"),systemImage:"plus")
                 }.buttonStyle(AppButton(primary:true)).accessibilityIdentifier("aiConversationNew")
             }
         }
