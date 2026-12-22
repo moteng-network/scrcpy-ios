@@ -7,17 +7,31 @@ final class ProtocolTests: XCTestCase {
         let packet = AdbPacket("WRTE", 1, 2, Data([1,2,255])), bytes = packet.encoded()
         let decoded = try AdbPacket.decode(header: bytes.prefix(24), payload: bytes.suffix(3))
         XCTAssertEqual(decoded.arg1, 2); XCTAssertEqual(decoded.payload, Data([1,2,255]))
+        XCTAssertThrowsError(try AdbPacket.decode(header: bytes.prefix(24), payload: Data([1,2,0])))
         var badMagic = Data(bytes.prefix(24)); badMagic[20] ^= 1
         XCTAssertThrowsError(try AdbPacket.decode(header: badMagic, payload: bytes.suffix(3)))
         XCTAssertThrowsError(try AdbPacket.decode(header: bytes.prefix(24), payload: Data([1,2])))
     }
-    func testAdbPacketIgnoresPayloadChecksumLikeAosp() throws {
+    func testAdbPacketAcceptsOmittedChecksum() throws {
         // altdb and adbd with A_VERSION_SKIP_CHECKSUM send data_check = 0; AOSP adb never verifies it.
         var header = Data(AdbPacket("CNXN", 0x01000001, 4096, Data("device::\0".utf8)).encoded().prefix(24))
         header.replaceSubrange(16..<20, with: Data(count: 4))
         let decoded = try AdbPacket.decode(header: header, payload: Data("device::\0".utf8))
         XCTAssertEqual(decoded.command, AdbPacket.code("CNXN")); XCTAssertEqual(decoded.arg1, 4096)
     }
+    func testForwardHandshake() throws {
+        let stream = AdbStream(id: 1, connection: nil)
+        XCTAssertThrowsError(try stream.readForwardHandshake(timeout: 0.01))
+        stream.enqueue(Data([0, 42]))
+        XCTAssertTrue(try stream.readForwardHandshake(timeout: 1))
+        XCTAssertEqual(try stream.read(1), Data([42]))
+        stream.enqueue(Data([1]))
+        XCTAssertThrowsError(try stream.readForwardHandshake(timeout: 1))
+        stream.close()
+        XCTAssertFalse(try stream.readForwardHandshake(timeout: 1))
+        XCTAssertThrowsError(try stream.flush())
+    }
+
     func testTouchWireFormat() {
         let bytes = Control.touch(action: 0, pointer: 42, x: 10, y: 20, width: 1080, height: 2340, pressure: 1)
         XCTAssertEqual(bytes.count, 32); XCTAssertEqual(bytes.uint64BE(2), 42); XCTAssertEqual(bytes.uint32BE(10), 10)

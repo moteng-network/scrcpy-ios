@@ -40,6 +40,71 @@ final class ProxyTransportTests: XCTestCase {
         defer { wait(for:[done],timeout:5) }
         try client(Int(UInt16(bigEndian:address.sin_port)))
     }
+    func testVideoAndAudioRetryAfterEarlyForwardClose() throws {
+        let finished = DispatchSemaphore(value: 0)
+        try server({ fd in
+            var sockets = 0
+            while sockets < 5 {
+                let header = try self.read(fd, 24)
+                let payload = try self.read(fd, Int(header.uint32LE(12)))
+                let packet = try AdbPacket.decode(header: header, payload: payload)
+                let id = packet.arg0
+                func reply(_ command: String, _ bytes: Data = Data()) throws {
+                    try self.write(fd, AdbPacket(command, id + 100, id, bytes).encoded())
+                }
+                switch packet.command {
+                case AdbPacket.code("CNXN"):
+                    try self.write(fd, AdbPacket("CNXN", 0x01000001, 4096, Data("device::\0".utf8)).encoded())
+                case AdbPacket.code("OPEN"):
+                    let name = String(decoding: payload, as: UTF8.self)
+                    try reply("OKAY")
+                    if name.hasPrefix("shell:a=") { try reply("WRTE", Data("READY\n".utf8)) }
+                    if name.hasPrefix("localabstract:") {
+                        sockets += 1
+                        switch sockets {
+                        case 1, 4: try reply("CLSE")
+                        case 2:
+                            // Dummy byte, device name, H.264, one non-config frame.
+                            var video = Data(count: 65)
+                            video += Data("h264".utf8) + Data(count: 11) + Data([1, 42])
+                            try reply("WRTE", video)
+                        case 3: break // Control has no dummy byte.
+                        case 5:
+                            // Dummy byte, AAC codec ID, one audio packet.
+                            let audio = Data([0, 0, 97, 97, 99]) + Data(count: 11) + Data([1, 24])
+                            try reply("WRTE", audio)
+                        default: XCTFail("Unexpected forward connection")
+                        }
+                    }
+                case AdbPacket.code("WRTE"):
+                    try reply("OKAY")
+                    if payload.starts(with: "DONE".utf8) { try reply("WRTE", Data("OKAY".utf8) + Data(count: 4)) }
+                default: break
+                }
+            }
+            _ = finished.wait(timeout: .now() + 2)
+        }, client: { port in
+            defer { finished.signal() }
+            var profile = Profile()
+            profile.host = "127.0.0.1"; profile.port = port; profile.forwardAudio = true
+            let file = URL(fileURLWithPath: #filePath)
+            let session = try ScrcpySession(profile: profile, identity: AdbIdentity(persistent: false),
+                                            serverURL: file, microphoneURL: file)
+            let ready = DispatchSemaphore(value: 0)
+            let audioReady = DispatchSemaphore(value: 0)
+            session.onAudio = { bytes, _ in
+                XCTAssertEqual(bytes, Data([24]))
+                audioReady.signal()
+            }
+            session.onReady = { _ in ready.signal() }
+            session.onFailure = { XCTFail($0.localizedDescription) }
+            session.start()
+            defer { session.disconnect(graceful: false) }
+            guard ready.wait(timeout: .now() + 4) == .success else { return XCTFail("No video after retry") }
+            XCTAssertEqual(audioReady.wait(timeout: .now() + 3), .success)
+        })
+    }
+
     func testNetworkTransportHttpTunnelRetainsAdbPayload() throws {
         try server({ fd in
             var header=Data()

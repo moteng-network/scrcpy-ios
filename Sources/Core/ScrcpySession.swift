@@ -116,14 +116,16 @@ public final class ScrcpySession {
     /// Some ADB daemons (e.g. altdb) acknowledge OPEN before connecting and send CLSE when the socket
     /// does not exist yet, like `adb forward`. scrcpy's tunnel_forward dummy byte tells a real
     /// connection apart, so read it inside the retry loop, as the desktop client does.
-    private func openSocket(_ adb: AdbConnection, name: String, dummyByte: Bool = false) throws -> AdbStream {
+    private func openSocket(_ adb: AdbConnection, name: String, dummyByte: Bool = false, audioGeneration: Int? = nil) throws -> AdbStream {
         for _ in 0..<100 {
-            guard active else { throw ScrcpyError.message("Cancelled") }
+            guard active, audioGeneration.map(audioCurrent) ?? true else { throw ScrcpyError.message("Cancelled") }
             if let stream = try? adb.open("localabstract:" + name, timeout: 1) {
                 guard dummyByte else { return stream }
-                if let first = try? stream.read(1) {
-                    guard first[0] == 0 else { stream.close(); throw ScrcpyError.message("Invalid scrcpy handshake") }
-                    return stream
+                do {
+                    if try stream.readForwardHandshake(timeout: 3) { return stream }
+                } catch {
+                    stream.close()
+                    throw error
                 }
                 stream.close()
             }
@@ -184,7 +186,7 @@ public final class ScrcpySession {
         do {
             let scid = String(format: "%08x", UInt32.random(in: 1...0x7fffffff))
             shell = try adb.open("shell:" + owned("CLASSPATH=\(serverPath) app_process / com.genymobile.scrcpy.Server 5.0.1 scid=\(scid) tunnel_forward=true video=false audio=true audio_codec=aac control=false cleanup=false send_device_meta=false"))
-            drain(shell!, name: "Audio"); stream = try openSocket(adb, name: "scrcpy_" + scid, dummyByte: true)
+            drain(shell!, name: "Audio"); stream = try openSocket(adb, name: "scrcpy_" + scid, dummyByte: true, audioGeneration: epoch)
             let committed = lock.withValue { () -> Bool in guard !closing && audioEpoch == epoch && profile.forwardAudio else { return false }; audioShell = shell; audioStream = stream; return true }
             guard committed else { shell?.close(); stream?.close(); return }
             let input = stream!

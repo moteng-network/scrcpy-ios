@@ -15,7 +15,11 @@ public struct AdbPacket {
     public static func decode(header: Data, payload: Data) throws -> AdbPacket {
         guard header.count == 24, header.uint32LE(20) == header.uint32LE(0) ^ 0xffffffff,
               header.uint32LE(12) == payload.count, payload.count <= 1024 * 1024 else { throw ScrcpyError.message("Invalid ADB packet") }
-        // Like AOSP check_header, ignore data_check: peers with A_VERSION_SKIP_CHECKSUM (e.g. altdb) send 0.
+        // altdb omits data_check after TLS. Check the payload when a peer supplies a nonzero sum.
+        let checksum = header.uint32LE(16)
+        if checksum != 0 && checksum != payload.reduce(UInt32(0), { $0 &+ UInt32($1) }) {
+            throw ScrcpyError.message("Invalid ADB checksum")
+        }
         return AdbPacket(command: header.uint32LE(), arg0: header.uint32LE(4), arg1: header.uint32LE(8), payload: payload)
     }
     private init(command: UInt32, arg0: UInt32, arg1: UInt32, payload: Data) { self.command = command; self.arg0 = arg0; self.arg1 = arg1; self.payload = payload }
@@ -162,7 +166,9 @@ public final class AdbConnection {
                 if let stream = lock.withValue({ streams[packet.arg1] }) {
                     switch packet.command {
                     case AdbPacket.code("OKAY"): stream.ack(packet.arg0)
-                    case AdbPacket.code("WRTE"): stream.enqueue(packet.payload)
+                    case AdbPacket.code("WRTE"):
+                        if packet.payload.isEmpty { try send(AdbPacket("OKAY", stream.id, packet.arg0)) }
+                        else { stream.enqueue(packet.payload) }
                     case AdbPacket.code("CLSE"):
                         stream.peerClosed()
                         try? send(AdbPacket("CLSE", stream.id, packet.arg0))
@@ -196,15 +202,32 @@ public final class AdbStream {
     private let condition = NSCondition(), writer = NSLock()
     private var remote: UInt32 = 0, ready = false, closed = false
     private var packets: [Data] = [], offset = 0
-    fileprivate init(id: UInt32, connection: AdbConnection) { self.id = id; self.connection = connection }
+    init(id: UInt32, connection: AdbConnection?) { self.id = id; self.connection = connection }
     fileprivate func ack(_ remote: UInt32) { condition.lock(); self.remote = remote; ready = true; condition.broadcast(); condition.unlock() }
-    fileprivate func enqueue(_ data: Data) { condition.lock(); if !closed { packets.append(data) }; condition.broadcast(); condition.unlock() }
+    func enqueue(_ data: Data) { condition.lock(); if !closed { packets.append(data) }; condition.broadcast(); condition.unlock() }
     fileprivate func peerClosed() { condition.lock(); closed = true; condition.broadcast(); condition.unlock() }
     fileprivate func waitOpen(_ timeout: TimeInterval) throws {
         condition.lock(); defer { condition.unlock() }; let end = Date().addingTimeInterval(timeout)
         while remote == 0 && !closed { if !condition.wait(until: end) { throw ScrcpyError.message("ADB channel timed out") } }
         if remote == 0 { throw ScrcpyError.message("ADB channel unavailable") }
     }
+    // Only an early CLSE means the forward relay may have raced server startup.
+    func readForwardHandshake(timeout: TimeInterval) throws -> Bool {
+        let end = Date().addingTimeInterval(timeout)
+        condition.lock()
+        while packets.isEmpty && !closed {
+            if !condition.wait(until: end) {
+                condition.unlock()
+                throw ScrcpyError.message("Scrcpy handshake timed out")
+            }
+        }
+        let available = !packets.isEmpty
+        condition.unlock()
+        guard available else { return false }
+        guard try read(1)[0] == 0 else { throw ScrcpyError.message("Invalid scrcpy handshake") }
+        return true
+    }
+
     public func read(_ length: Int) throws -> Data {
         guard length >= 0 && length <= 16 * 1024 * 1024 else { throw ScrcpyError.message("Invalid stream read") }
         var out = Data()
@@ -245,6 +268,7 @@ public final class AdbStream {
     public func flush(timeout: TimeInterval = 2) throws {
         condition.lock(); defer { condition.unlock() }; let end = Date().addingTimeInterval(timeout)
         while !ready && !closed { if !condition.wait(until: end) { throw ScrcpyError.message("ADB flush timed out") } }
+        if closed { throw ScrcpyError.message("ADB stream closed") }
     }
     public func close() {
         condition.lock(); let wasClosed = closed; closed = true; let peer = remote; condition.broadcast(); condition.unlock()
