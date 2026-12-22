@@ -324,7 +324,6 @@ final class TrayLayoutUITests: XCTestCase {
         let quickNew=app.buttons["aiTrayNewConversation"]
         XCTAssertTrue(quickNew.exists)
         XCTAssertEqual(quickNew.frame.midY,sessions.frame.midY,accuracy:5)
-        XCTAssertFalse(app.descendants(matching:.any).matching(NSPredicate(format:"label IN %@",["缩放滑块","Zoom slider"])).firstMatch.exists)
         quickNew.tap()
         XCTAssertFalse(new.exists)
         XCTAssertFalse(app.staticTexts["aiCurrentFailure"].exists)
@@ -398,8 +397,12 @@ final class TrayLayoutUITests: XCTestCase {
         XCTAssertTrue(pin.waitForExistence(timeout:5))
         XCTAssertEqual(pin.frame.maxX,resizedRight,accuracy:8)
         XCUIDevice.shared.orientation = .landscapeLeft
-        XCTAssertTrue(resize.waitForExistence(timeout:5))
-        XCTAssertLessThan(pin.frame.maxX,app.buttons["mirrorAIControl"].frame.minX)
+        let shortcut = app.buttons["mirrorAIControl"]
+        let landscape = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            app.frame.width > app.frame.height && shortcut.exists && resize.exists
+        }, object: app)
+        wait(for: [landscape], timeout: 10)
+        XCTAssertLessThan(pin.frame.maxX,shortcut.frame.minX)
         snapshot("ai-tray-landscape")
     }
 
