@@ -1,6 +1,13 @@
 import XCTest
 
 final class AIProviderUITests: XCTestCase {
+    private func capture(_ name:String) {
+        let shot = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
     func testManualOptInPersistsAndCanBeDisabled() {
         let app = XCUIApplication()
         app.launchArguments = ["--ui-test-reset"]
@@ -31,6 +38,7 @@ final class AIProviderUITests: XCTestCase {
             XCTAssertTrue(app.buttons["aiProviderModelsEntry"].waitForExistence(timeout: 6))
             XCTAssertTrue(app.buttons["aiSkillSettings"].exists)
             XCTAssertTrue(app.buttons["aiMcpSettings"].exists)
+            capture("control-settings")
             app.buttons["aiToolSettings"].tap()
         }
         app.launch()
@@ -53,18 +61,27 @@ final class AIProviderUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["SCRCPY_AI_TEST_STORE"] = store
         app.launchArguments = ["--ui-test-ai", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
-        func showProviders() {
+        func showProviders(first: Bool = false) {
             app.buttons["appSettings"].tap()
             app.buttons["aiProviders"].tap()
+            XCTAssertTrue(app.buttons["aiProviderModelsEntry"].waitForExistence(timeout: 6))
+            capture("model-settings")
             app.buttons["aiProviderModelsEntry"].tap()
+            if first {
+                XCTAssertTrue(app.textFields["aiProviderName"].waitForExistence(timeout: 7))
+                capture("add-provider")
+                return
+            }
             XCTAssertTrue(app.buttons["aiProviderAdd"].waitForExistence(timeout: 7))
         }
         func add(_ name: String, model: String) {
             let addButton = app.buttons["aiProviderAdd"]
-            XCTAssertTrue(addButton.waitForExistence(timeout: 7))
-            if !addButton.isHittable { app.swipeUp() }
             let nameField = app.textFields["aiProviderName"]
-            addButton.tap()
+            if !nameField.exists {
+                XCTAssertTrue(addButton.waitForExistence(timeout: 7))
+                if !addButton.isHittable { app.swipeUp() }
+                addButton.tap()
+            }
             if !nameField.waitForExistence(timeout: 3), addButton.isHittable { addButton.tap() }
             XCTAssertTrue(nameField.waitForExistence(timeout: 10), app.debugDescription)
             nameField.tap()
@@ -74,6 +91,7 @@ final class AIProviderUITests: XCTestCase {
             addModel.tap()
             let modelID = app.textFields["aiModelName"]
             XCTAssertTrue(modelID.waitForExistence(timeout: 6))
+            capture("model-editor")
             modelID.tap()
             modelID.typeText(model)
             let testConnection = app.buttons["aiModelTest"]
@@ -84,7 +102,7 @@ final class AIProviderUITests: XCTestCase {
             XCTAssertTrue(app.buttons["aiProviderAdd"].waitForExistence(timeout: 6))
         }
         app.launch()
-        showProviders()
+        showProviders(first: true)
         add("Fixture A", model: "model-a")
         add("Fixture B", model: "model-b")
         func providerPicker() -> XCUIElement {

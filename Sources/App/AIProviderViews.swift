@@ -24,6 +24,7 @@ func aiErrorMessage(_ error: Error) -> String {
 struct AIModelMenu: View {
     @ObservedObject var store: AIProviderStore
     var disabled = false
+    var compact = false
     let onError: (Error) -> Void
 
     var body: some View {
@@ -47,15 +48,16 @@ struct AIModelMenu: View {
                 }
             }
         } label: {
-            HStack {
-                Text(title).lineLimit(1)
-                Spacer(minLength: 8)
-                Image(systemName: "chevron.up.chevron.down").font(.caption)
+            HStack(spacing:6) {
+                Text(compact ? configuration.selection?.model ?? title : title)
+                    .font(compact ? .caption.weight(.semibold) : .subheadline.weight(.medium))
+                    .lineLimit(1).truncationMode(.middle)
+                if !compact { Spacer(minLength: 4) }
+                Image(systemName:compact ? "chevron.down" : "chevron.up.chevron.down").font(.caption2.weight(.bold))
             }
-            .padding(12)
-            .background(Theme.field)
-            .clipShape(RoundedRectangle(cornerRadius: 12))
-        }
+            .padding(compact ? 0 : 12).frame(minHeight:compact ? 38 : 0)
+            .background(compact ? Color.clear : Theme.field,in:RoundedRectangle(cornerRadius:12))
+        }.accessibilityLabel(title)
         .disabled(disabled || configuration.choices.isEmpty)
         .accessibilityIdentifier("aiModelPicker")
     }
@@ -76,15 +78,27 @@ struct AIProviderSettings: View {
         }
     }
 
+    init(model: AppModel, store: AIProviderStore) {
+        self.model = model
+        self.store = store
+        _editor = State(initialValue: store.configuration.providers.isEmpty && !store.unableToLoad ? AIProvider() : nil)
+    }
+
     private var providerList: some View {
-        SheetPanel(title: L("AI 提供商","AI providers"), subtitle: "", model: model) {
+        SheetPanel(title: L("AI 提供商","AI providers"), subtitle: "", model: model, alignToBottom: false) {
             VStack(alignment: .leading, spacing: 16) {
                 if store.unableToLoad {
                     Text(L("无法读取本机保存的提供商。","Saved providers could not be loaded."))
                         .foregroundStyle(Color.red)
                 }
-                Text(L("控制任务使用的模型","Model for control tasks")).font(.subheadline.weight(.semibold))
-                AIModelMenu(store: store, onError: { error = aiErrorMessage($0) })
+                if store.configuration.providers.isEmpty {
+                    Text(L("支持 OpenAI 兼容接口和 Anthropic。添加第一个模型后会自动选中。",
+                           "Use an OpenAI-compatible endpoint or Anthropic. Your first model is selected automatically."))
+                        .font(.subheadline).foregroundStyle(Theme.muted)
+                } else {
+                    Text(L("当前模型","Current model")).font(.subheadline.weight(.semibold))
+                    AIModelMenu(store: store, onError: { error = aiErrorMessage($0) })
+                }
                 ForEach(store.configuration.providers) { provider in
                     Button { editor = provider } label: {
                         HStack {
@@ -94,6 +108,9 @@ struct AIProviderSettings: View {
                                     .font(.caption).foregroundStyle(Theme.muted).lineLimit(2)
                             }
                             Spacer()
+                            if store.configuration.selection?.providerID == provider.id {
+                                Image(systemName:"checkmark.circle.fill").foregroundStyle(Theme.accent)
+                            }
                             Image(systemName: "chevron.right").font(.caption)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -104,7 +121,7 @@ struct AIProviderSettings: View {
                 Button { editor = AIProvider() } label: {
                     Label(L("添加提供商","Add provider"), systemImage: "plus")
                 }
-                .buttonStyle(AppButton())
+                .buttonStyle(AppButton(primary:store.configuration.providers.isEmpty))
                 .disabled(store.unableToLoad)
                 .accessibilityIdentifier("aiProviderAdd")
                 if let error { Text(error).font(.caption).foregroundStyle(Color.red) }
@@ -151,10 +168,10 @@ private struct AIProviderEditor: View {
     private var providerForm: some View {
         let existing = store.configuration.providers.contains(where: { $0.id == draft.id })
         return SheetPanel(title: existing ? L("编辑提供商","Edit provider") : L("添加提供商","Add provider"),
-                   subtitle: "", model: model) {
+                   subtitle: "", model: model, alignToBottom: false) {
             VStack(alignment: .leading, spacing: 16) {
                 field(L("名称","Name")) {
-                    TextField("Provider", text: $draft.name).accessibilityIdentifier("aiProviderName")
+                    TextField(L("例如：工作账号","e.g. Work account"), text: $draft.name).accessibilityIdentifier("aiProviderName")
                 }
                 Picker(L("接口协议","API protocol"), selection: $draft.kind) {
                     ForEach(AIProviderProtocol.allCases, id: \.self) { Text($0.title).tag($0) }
@@ -170,6 +187,9 @@ private struct AIProviderEditor: View {
                     SecureField(L("按提供商要求填写","Enter if required"), text: $draft.apiKey)
                         .accessibilityIdentifier("aiProviderKey")
                 }
+                Label(L("密钥保存在本机钥匙串","Key saved in this device’s Keychain"),systemImage:"lock")
+                    .font(.caption).foregroundStyle(Theme.muted)
+                Divider()
                 Text(L("模型","Models")).font(.subheadline.weight(.semibold))
                 ForEach(draft.models) { option in
                     Button { editModel = option } label: {
@@ -182,7 +202,7 @@ private struct AIProviderEditor: View {
                 }
                 Button { editModel = AIProviderModel() } label: {
                     Label(L("添加模型","Add model"), systemImage: "plus")
-                }.buttonStyle(AppButton()).accessibilityIdentifier("aiProviderAddModel")
+                }.buttonStyle(AppButton(primary:draft.models.isEmpty)).accessibilityIdentifier("aiProviderAddModel")
                 if let error { Text(error).font(.caption).foregroundStyle(Color.red) }
                 if existing {
                     Button(role: .destructive) { confirmDelete = true } label: {
@@ -194,6 +214,8 @@ private struct AIProviderEditor: View {
             HStack {
                 Button(L("取消","Cancel"), action: close).buttonStyle(AppButton())
                 Button(L("保存","Save"), action: save).buttonStyle(AppButton(primary: true))
+                    .disabled(draft.models.isEmpty || draft.name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+                    .opacity(draft.models.isEmpty || draft.name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty ? 0.45 : 1)
                     .accessibilityIdentifier("aiProviderSave")
             }
         }
@@ -232,6 +254,7 @@ private struct AIProviderModelEditor: View {
     @State private var testing: Task<Void, Never>?
     @State private var testMessage: String?
     @State private var testSucceeded = false
+    @State private var advanced = false
     @State private var contextSize: String
     @State private var outputLimit: String
     @State private var error: String?
@@ -248,13 +271,15 @@ private struct AIProviderModelEditor: View {
         self.save = save
         self.close = close
         existing = !initial.name.isEmpty
+        _advanced = State(initialValue: initial.contextSize != nil || initial.outputLimit != nil || initial.reasoning != .standard)
     }
 
     var body: some View {
-        SheetPanel(title: existing ? L("编辑模型","Edit model") : L("添加模型","Add model"), subtitle: "", model: app) {
+        SheetPanel(title: existing ? L("编辑模型","Edit model") : L("添加模型","Add model"), subtitle: "", model: app, alignToBottom: false) {
             VStack(alignment: .leading, spacing: 14) {
-                TextField(L("模型 ID","Model ID"), text: $draft.name)
-                    .textInputAutocapitalization(.never).autocorrectionDisabled().padding(12).background(Theme.field)
+                Text(L("模型 ID","Model ID")).font(.subheadline.weight(.semibold))
+                TextField(L("填写提供商给出的模型 ID","Enter the provider’s model ID"), text: $draft.name)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled().padding(12).background(Theme.field,in:RoundedRectangle(cornerRadius:12))
                     .accessibilityIdentifier("aiModelName")
                 Button {
                     testConnection()
@@ -268,18 +293,26 @@ private struct AIProviderModelEditor: View {
                         .accessibilityIdentifier("aiModelTestResult")
                 }
                 Toggle(L("支持图像输入","Accepts images"), isOn: $draft.acceptsImages).accessibilityIdentifier("aiModelImages")
-                Picker(L("思考深度","Reasoning effort"), selection: $draft.reasoning) {
-                    Text(L("由模型决定","Provider default")).tag(AIReasoningEffort.standard)
-                    Text(L("低","Low")).tag(AIReasoningEffort.low)
-                    Text(L("中","Medium")).tag(AIReasoningEffort.medium)
-                    Text(L("高","High")).tag(AIReasoningEffort.high)
-                }.accessibilityIdentifier("aiModelReasoning")
-                Text(L("输入上下文（tokens）","Input context (tokens)")).font(.subheadline)
-                TextField(String(AIProviderModel.defaultContextSize), text: $contextSize).keyboardType(.numberPad).padding(12).background(Theme.field)
-                    .accessibilityIdentifier("aiModelContext")
-                Text(L("输出上限（tokens）","Maximum output (tokens)")).font(.subheadline)
-                TextField(String(AIProviderModel.defaultOutputLimit), text: $outputLimit).keyboardType(.numberPad).padding(12).background(Theme.field)
-                    .accessibilityIdentifier("aiModelOutputLimit")
+                Text(L("允许任务在需要时把投屏截图发给模型。还需开启「读取投屏帧」工具。",
+                       "Allow screenshots to be sent when needed. The Read video frame tool must also be enabled."))
+                    .font(.caption).foregroundStyle(Theme.muted)
+                DisclosureGroup(L("高级设置","Advanced settings"),isExpanded:$advanced) {
+                    VStack(alignment:.leading,spacing:10) {
+                        Picker(L("思考深度","Reasoning effort"), selection: $draft.reasoning) {
+                            Text(L("由模型决定","Provider default")).tag(AIReasoningEffort.standard)
+                            Text(L("低","Low")).tag(AIReasoningEffort.low)
+                            Text(L("中","Medium")).tag(AIReasoningEffort.medium)
+                            Text(L("高","High")).tag(AIReasoningEffort.high)
+                        }.accessibilityIdentifier("aiModelReasoning")
+                        Text(L("输入上下文（tokens）","Input context (tokens)")).font(.subheadline)
+                        TextField(String(AIProviderModel.defaultContextSize), text: $contextSize).keyboardType(.numberPad).padding(12).background(Theme.field,in:RoundedRectangle(cornerRadius:12))
+                            .accessibilityIdentifier("aiModelContext")
+                        Text(L("输出上限（tokens）","Maximum output (tokens)")).font(.subheadline)
+                        TextField(String(AIProviderModel.defaultOutputLimit), text: $outputLimit).keyboardType(.numberPad).padding(12).background(Theme.field,in:RoundedRectangle(cornerRadius:12))
+                            .accessibilityIdentifier("aiModelOutputLimit")
+                    }.padding(.top,8)
+                }.padding(14).background(Theme.card,in:RoundedRectangle(cornerRadius:14))
+                    .accessibilityIdentifier("aiModelAdvanced")
                 if let error { Text(error).foregroundStyle(Color.red).font(.footnote) }
                 if existing {
                     Button(L("删除模型","Delete model"), role: .destructive) { apply(nil) }.buttonStyle(AppButton(danger: true))

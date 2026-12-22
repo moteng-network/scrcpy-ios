@@ -52,15 +52,47 @@ struct AIControlSettingsView: View {
     }
 
     var body: some View {
-        SheetPanel(title: L("AI 控制","AI control"), subtitle: "", model: model) {
-            VStack(alignment: .leading, spacing: 12) {
-                Text(L("默认模型","Default model")).font(.subheadline.weight(.semibold))
-                AIModelMenu(store: store, onError: { error = aiErrorMessage($0) })
-                entry(L("提供商与模型","Providers and models"), "cpu", .providers, "aiProviderModelsEntry")
-                entry(L("内置工具","Built-in tools"), "wrench.and.screwdriver", .tools, "aiToolSettings")
-                entry(L("执行与诊断","Execution and diagnostics"),"gauge.with.dots.needle.67percent",.execution,"aiExecutionSettings")
-                entry("Skills", "doc.text", .skills, "aiSkillSettings")
-                entry("MCP", "point.3.connected.trianglepath.dotted", .mcp, "aiMcpSettings")
+        SheetPanel(title: L("AI 控制","AI control"), subtitle: "", model: model, alignToBottom: false) {
+            VStack(alignment: .leading, spacing: 18) {
+                let config = store.configuration
+                let control = config.control
+                let tools = AIControlTool.allCases.filter { control.allows($0) }.count
+                VStack(alignment: .leading, spacing: 10) {
+                    if config.choices.isEmpty {
+                        Label(L("连接你的模型","Connect your model"), systemImage:"sparkles")
+                            .font(.headline).foregroundStyle(Theme.accent)
+                        Text(L("添加提供商和模型后，就能在投屏时发出指令。密钥保存在本机钥匙串。",
+                               "Add a provider and model to start a task while mirroring. Your key stays in Keychain."))
+                            .font(.subheadline).foregroundStyle(Theme.muted).fixedSize(horizontal:false,vertical:true)
+                        Button { page = .providers } label: {
+                            Label(L("添加提供商与模型","Add a provider and model"),systemImage:"plus")
+                        }.buttonStyle(AppButton(primary:true)).accessibilityIdentifier("aiProviderModelsEntry")
+                            .disabled(store.unableToLoad)
+                    } else {
+                        Text(L("当前模型","Current model")).font(.caption.weight(.semibold)).foregroundStyle(Theme.muted)
+                        AIModelMenu(store:store, onError:{ error=aiErrorMessage($0) })
+                        entry(L("管理提供商","Manage providers"),"cpu",.providers,"aiProviderModelsEntry",
+                              L("\(config.providers.count) 个提供商 · \(config.choices.count) 个模型",
+                                "\(config.providers.count) providers · \(config.choices.count) models"))
+                    }
+                }.padding(14).background(Theme.card,in:RoundedRectangle(cornerRadius:18))
+                VStack(spacing:0) {
+                    entry(L("内置工具","Built-in tools"),"wrench.and.screwdriver",.tools,"aiToolSettings",
+                          L("已开启 \(tools) / \(AIControlTool.allCases.count)","\(tools) of \(AIControlTool.allCases.count) enabled"))
+                    Divider()
+                    entry(L("执行与诊断","Execution & diagnostics"),"gauge.with.dots.needle.67percent",.execution,"aiExecutionSettings",
+                          L("上限 \(control.effectiveStepLimit) 步","\(control.effectiveStepLimit) steps") +
+                          (control.diagnosticsEnabled == true ? L(" · 记录诊断"," · Recording") : L(" · 诊断已关"," · Diagnostics off")))
+                }.padding(.horizontal,14).background(Theme.card,in:RoundedRectangle(cornerRadius:18))
+                VStack(spacing:0) {
+                    entry(L("技能","Skills"),"doc.text",.skills,"aiSkillSettings",
+                          control.skills.isEmpty ? L("保存常用任务步骤","Save reusable instructions") :
+                            L("已启用 \(control.skills.filter(\.enabled).count) 项","\(control.skills.filter(\.enabled).count) enabled"))
+                    Divider()
+                    entry(L("MCP 服务器","MCP servers"),"point.3.connected.trianglepath.dotted",.mcp,"aiMcpSettings",
+                          control.servers.isEmpty ? L("接入外部工具，调用前需确认","Approve each external tool call") :
+                            L("已启用 \(control.servers.filter(\.enabled).count) 台","\(control.servers.filter(\.enabled).count) enabled"))
+                }.padding(.horizontal,14).background(Theme.card,in:RoundedRectangle(cornerRadius:18))
                 if store.unableToLoad { Text(L("无法读取本机 AI 配置。","Could not read saved AI settings.")).foregroundStyle(Color.red) }
                 if let error { Text(error).foregroundStyle(Color.red) }
             }
@@ -80,9 +112,18 @@ struct AIControlSettingsView: View {
         }
     }
 
-    private func entry(_ title: String, _ icon: String, _ page: Page, _ identifier: String) -> some View {
-        Button { self.page = page } label: { Label(title, systemImage: icon) }
-            .buttonStyle(AppButton()).accessibilityIdentifier(identifier)
+    private func entry(_ title: String, _ icon: String, _ page: Page, _ identifier: String, _ detail: String) -> some View {
+        Button { self.page = page } label: {
+            HStack(spacing:12) {
+                Image(systemName:icon).foregroundStyle(Theme.accent).frame(width:24)
+                VStack(alignment:.leading,spacing:4) {
+                    Text(title).font(.subheadline.weight(.semibold))
+                    Text(detail).font(.caption).foregroundStyle(Theme.muted)
+                }
+                Spacer(minLength:4)
+                Image(systemName:"chevron.right").font(.caption.weight(.semibold)).foregroundStyle(Theme.muted)
+            }.padding(.vertical,12).contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityIdentifier(identifier)
     }
 }
 
@@ -94,19 +135,19 @@ private struct AIToolSettingsView: View {
     @State private var city = ""
 
     var body: some View {
-        SheetPanel(title: L("内置工具","Built-in tools"), subtitle: "", model: model) {
+        SheetPanel(title: L("内置工具","Built-in tools"), subtitle: "", model: model, alignToBottom: false) {
             VStack(alignment: .leading, spacing: 16) {
                 Text(L("启用的工具可在 AI 任务中执行。发送投屏帧还需模型开启图像输入。",
                        "AI tasks can run enabled tools. Sending video frames also requires image input for the selected model."))
                     .foregroundStyle(Theme.muted).font(.footnote)
                 ForEach(AIControlTool.Group.allCases,id:\.self) { group in
                     VStack(alignment:.leading,spacing:12) {
-                        Text(group.title).font(.headline).foregroundStyle(Theme.accent)
+                        Text(group.title).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.accent)
                         ForEach(AIControlTool.allCases.filter { $0.group == group }) { tool in
                             Toggle(tool.title, isOn: Binding(get: { store.configuration.control.allows(tool) }, set: { value in
                                 do { try store.updateControl { $0.tools[tool.rawValue] = value }; error = nil }
                                 catch { self.error = aiErrorMessage(error) }
-                            })).accessibilityIdentifier("aiTool." + tool.rawValue)
+                            })).font(.subheadline).accessibilityIdentifier("aiTool." + tool.rawValue)
                         }
                         if group == .environment {
                             Text(L("可以手填城市，也可以在 AI 任务需要时授权读取大致位置。模型只会收到城市名。","Set a city here, or allow approximate location when an AI task needs one. Only the city goes to the selected model."))
@@ -120,7 +161,7 @@ private struct AIToolSettingsView: View {
                                    "Each connection can store up to 32 files of 4 KB each. File contents read by the model go to the selected provider."))
                                 .font(.footnote).foregroundStyle(Theme.muted)
                         }
-                    }
+                    }.padding(14).background(Theme.card,in:RoundedRectangle(cornerRadius:16))
                 }
                 if let error { Text(error).foregroundStyle(Color.red) }
             }
@@ -150,7 +191,7 @@ private struct AISkillSettingsView: View {
     @State private var error: String?
 
     var body: some View {
-        SheetPanel(title: draft == nil ? "Skills" : L("编辑 Skill","Edit skill"), subtitle: "", model: model) {
+        SheetPanel(title: draft == nil ? L("技能","Skills") : L("编辑 Skill","Edit skill"), subtitle: "", model: model, alignToBottom: false) {
             VStack(alignment: .leading, spacing: 14) {
                 if let _ = draft {
                     TextField(L("名称","Name"), text: binding(\.name)).padding(12).background(Theme.field)
@@ -240,7 +281,7 @@ private struct AIMCPSettingsView: View {
     @State private var status = ""
 
     var body: some View {
-        SheetPanel(title: draft == nil ? "MCP" : L("MCP 服务器","MCP server"), subtitle: "", model: model) {
+        SheetPanel(title: draft == nil ? L("MCP 服务器","MCP servers") : L("MCP 服务器","MCP server"), subtitle: "", model: model, alignToBottom: false) {
             VStack(alignment: .leading, spacing: 14) {
                 if let draft {
                     TextField(L("名称","Name"), text: binding(\.name)).padding(12).background(Theme.field)

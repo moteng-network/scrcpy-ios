@@ -40,6 +40,9 @@ struct AIControlTray: View {
     @State private var previewTurn: UUID?
     @State private var book = AITrayBook()
     @State private var managingConversations = false
+    @State private var configuringModel = false
+    @State private var detail: AITrayTurn?
+    @State private var drafts: [UUID:String] = [:]
     @State private var editingLimit = false
     @State private var showingDiagnostics = false
     @State private var startedAt: Date?
@@ -51,7 +54,6 @@ struct AIControlTray: View {
         AIControlSettings.validStepLimit(book.active.stepLimit) ?? store.configuration.control.effectiveStepLimit
     }
     @State private var historyExpanded = false
-    @State private var observing = false
     @State private var voiceMode = false
     @State private var providers = false
     @State private var selectedSkill: UUID?
@@ -70,23 +72,27 @@ struct AIControlTray: View {
             let bounds = windowRect(in: size)
             let maximumHeight = max(1, size.height - 2 * margin)
             let height = resizeStart != nil || savedHeight > 0 ? bounds.height : nil
-            let historyHeight = height ?? max(0,min(390,maximumHeight*0.65)-125)
+            let historyHeight = height ?? max(40,min(440,maximumHeight*0.74)-175)
             ZStack(alignment:.topLeading) {
                 VStack(spacing:0) {
                     windowHeader(in:size).layoutPriority(2)
                     VStack(spacing:7) {
                         contents(historyHeight:historyHeight,fixedHeight:height != nil)
                         if store.configuration.selection == nil {
-                            Button(L("配置模型","Configure model")) { providers = true }.buttonStyle(AppButton())
-                        } else { composer.padding(.trailing,20).layoutPriority(2) }
+                            setupPrompt.padding(.trailing,16)
+                        } else {
+                            composer.padding(.trailing,20).layoutPriority(2)
+                        }
                     }
                 }
-                .padding(.horizontal,8)
+                .padding(.horizontal,10).padding(.bottom,10)
                 .frame(width:bounds.width,height:height,alignment:.bottom)
-                .background(Theme.card.opacity(observing && !editing ? 0.66 : 0.97), in:RoundedRectangle(cornerRadius:14))
+                .background(Theme.card.opacity(activeTurn != nil && !editing ? 0.78 : 0.98), in:RoundedRectangle(cornerRadius:16))
                 .contentShape(Rectangle())
                 .overlay(alignment:.bottomTrailing) { resizeGrip(in:size) }
-                .clipShape(RoundedRectangle(cornerRadius:14))
+                .clipShape(RoundedRectangle(cornerRadius:16))
+                .overlay { RoundedRectangle(cornerRadius:16).strokeBorder(.white.opacity(0.12)).allowsHitTesting(false) }
+                .shadow(color:.black.opacity(0.22),radius:10,y:4)
                 .onGeometryChange(for:CGFloat.self,of:{ $0.size.height }) { measuredHeight=$0 }
                 .offset(x:bounds.minX,y:bounds.minY)
                 .opacity(presentation == .expanded ? 1 : 0)
@@ -98,7 +104,7 @@ struct AIControlTray: View {
             }
             .frame(width:size.width,height:size.height,alignment:.topLeading)
             .background(TrayOutsideTap(
-                enabled:presentation == .expanded && !pinned && !providers && !managingConversations && !editingLimit && !showingDiagnostics && !showingApproval,
+                enabled:presentation == .expanded && !pinned && !providers && !configuringModel && detail == nil && !managingConversations && !editingLimit && !showingDiagnostics && !showingApproval,
                 excluded:[bounds.offsetBy(dx:geometry.frame(in:.global).minX,dy:geometry.frame(in:.global).minY),shortcutRect],
                 onTouchDown:true
             ) { presentation = .collapsed }.allowsHitTesting(false))
@@ -110,15 +116,22 @@ struct AIControlTray: View {
         .task {
             book = AITrayHistory.load(profile: conversationProfile)
         }
+        .sheet(isPresented:$configuringModel) {
+            AIProviderSettings(model:model,store:store).presentationDetents([.large])
+        }
+        .sheet(item:$detail) { turn in
+            AITurnDetails(model:model,turn:turn).presentationDetents([.medium,.large])
+        }
         .sheet(isPresented: $providers) {
             AIControlSettingsView(model: model, store: store).presentationDetents([.large])
         }
         .sheet(isPresented:$managingConversations) {
             AIConversationPicker(model:model,conversations:book.conversations,selected:book.active.id,
-                select:{ id in book.selectedID=id;changedConversation() },
-                create:{ book.create();changedConversation() },
+                select:{ id in saveDraft(); book.selectedID=id;changedConversation() },
+                create:{ saveDraft(); book.create();changedConversation() },
                 delete:{ id in
                     let selected=book.active.id==id
+                    drafts[id]=nil
                     book.delete(id);AITrayHistory.deleteTrace(profile:conversationProfile,session:id)
                     if selected { changedConversation() } else { persist() }
                 }).presentationDetents([.large])
@@ -147,13 +160,31 @@ struct AIControlTray: View {
     private func contents(historyHeight: CGFloat,fixedHeight:Bool) -> some View {
         VStack(spacing:7) {
             if !turns.isEmpty { history(height:historyHeight) }
+            else if store.configuration.selection != nil && !editing && draft.isEmpty && !voiceMode && store.configuration.control.allows(.openSettings) {
+                Button {
+                    instruction=L("查看这台设备还剩多少存储空间","Check how much storage is free on this device")
+                } label: {
+                    Label(L("查看剩余存储空间","Check free storage"),systemImage:"internaldrive")
+                        .font(.caption.weight(.medium)).foregroundStyle(Theme.accent)
+                        .padding(.horizontal,10).frame(minHeight:32)
+                        .background(Theme.accent.opacity(0.09),in:Capsule())
+                }.buttonStyle(.plain).frame(maxWidth:.infinity,alignment:.leading)
+                    .accessibilityIdentifier("aiExampleStorage")
+                    .accessibilityHint(L("填入输入框，不会自动发送","Fills the input without sending"))
+            }
+            if let skill=store.configuration.control.skills.first(where:{ $0.enabled && $0.id == selectedSkill }) {
+                Button { selectedSkill=nil } label: {
+                    Label(skill.name,systemImage:"xmark.circle.fill").lineLimit(1).font(.caption)
+                }.disabled(running != nil).frame(maxWidth:.infinity,alignment:.leading)
+            }
             if fixedHeight { Spacer(minLength:0) }
             if let failure = displayedFailure {
                 HStack(spacing:8) {
                     Image(systemName:"exclamationmark.circle.fill").accessibilityHidden(true)
                     Text(failure.outcome).font(.caption.weight(.medium))
-                        .lineLimit(2).frame(maxWidth:.infinity,alignment:.leading)
+                        .lineLimit(3).frame(maxWidth:.infinity,alignment:.leading)
                         .accessibilityIdentifier("aiCurrentFailure")
+                        .onTapGesture { detail=failure }
                     retryButton(failure)
                 }
                 .foregroundStyle(Color(red:1,green:0.77,blue:0.72))
@@ -164,7 +195,7 @@ struct AIControlTray: View {
             if voiceMode { voiceControls }
             if (editing || voiceMode), let choice=store.configuration.selection,
                let provider=store.configuration.provider(for:choice) {
-                Text(L("任务和界面内容将发送给 ","The task and screen content are sent to ") + provider.name)
+                Text(L("指令和界面内容将发送给 ","Task and screen content go to ") + provider.name)
                     .font(.caption2).foregroundStyle(Theme.muted).frame(maxWidth:.infinity,alignment:.leading)
             }
             if !status.isEmpty { statusLine }
@@ -173,6 +204,7 @@ struct AIControlTray: View {
 
     private var statusLine: some View {
         HStack(spacing:6) {
+            if activeTurn != nil { ProgressView().controlSize(.small).tint(Theme.accent) }
             Text(status).font(.caption).lineLimit(2).foregroundStyle(Theme.muted)
                 .frame(maxWidth:.infinity,alignment:.leading).accessibilityIdentifier("aiTaskStatus")
             if let turn=turns.first(where: { $0.id==activeTurn }) {
@@ -192,10 +224,15 @@ struct AIControlTray: View {
         }.layoutPriority(1)
     }
 
+    private func saveDraft() {
+        drafts[book.active.id] = instruction.isEmpty ? nil : instruction
+    }
+
     private func changedConversation() {
         previewTurn=nil
         status=""
-        instruction=""
+        instruction=drafts[book.active.id] ?? ""
+        selectedSkill=nil
         voice.cancel()
         voiceMode=false
         historyExpanded = !compact
@@ -204,10 +241,10 @@ struct AIControlTray: View {
 
     private func windowRect(in size: CGSize, moving: CGSize? = nil) -> CGRect {
         let maxWidth = max(1,size.width-2*margin), maxHeight = max(1,size.height-2*margin)
-        let width = min(maxWidth, max(220,resizeStart.map { $0.width + resizeDelta.width } ?? (savedWidth > 0 ? savedWidth : 560)))
+        let width = min(maxWidth, max(268,resizeStart.map { $0.width + resizeDelta.width } ?? (savedWidth > 0 ? savedWidth : 560)))
         let baseHeight = savedHeight > 0 ? CGFloat(savedHeight) : measuredHeight
         let requestedHeight = resizeStart.map { $0.height + resizeDelta.height } ?? baseHeight
-        let minimum: CGFloat = turns.isEmpty ? 156 : displayedFailure == nil ? 186 : 222
+        let minimum: CGFloat = turns.isEmpty ? 174 : displayedFailure == nil ? 195 : 230
         let height = min(maxHeight,resizeStart != nil || savedHeight > 0 ? max(minimum,requestedHeight) : requestedHeight)
         let travelX=max(0,maxWidth-width), travelY=max(0,maxHeight-height)
         let delta=moving ?? moveDelta
@@ -224,36 +261,40 @@ struct AIControlTray: View {
 
     private func windowHeader(in size: CGSize) -> some View {
         HStack(spacing:0) {
-            HStack(spacing:6) {
-                Image(systemName:"line.3.horizontal")
-                Image(systemName:"sparkles").font(.caption)
-                Spacer(minLength:0)
-            }
-            .foregroundStyle(Theme.muted).padding(.leading,4).frame(height:34).contentShape(Rectangle())
+            Image(systemName:"line.3.horizontal")
+                .font(.system(size:15,weight:.medium)).foregroundStyle(Theme.muted)
+                .frame(width:32,height:42).contentShape(Rectangle())
             .highPriorityGesture(DragGesture(minimumDistance:4,coordinateSpace:.named(traySpace))
                 .updating($moveDelta) { value,delta,_ in delta=value.translation }
                 .onEnded { saveOrigin(windowRect(in:size,moving:$0.translation),in:size) })
             .accessibilityElement(children:.ignore)
             .accessibilityLabel(L("移动 AI 浮层","Move AI tray"))
             .accessibilityIdentifier("aiTrayDrag")
+            if store.configuration.selection != nil {
+                AIModelMenu(store:store,disabled:running != nil,compact:true,onError:{status=aiErrorMessage($0)})
+                    .frame(maxWidth:.infinity,alignment:.leading)
+            } else {
+                Text(L("AI 控制","AI control")).font(.subheadline.weight(.semibold))
+                    .lineLimit(1).frame(maxWidth:.infinity,alignment:.leading)
+            }
             Button {
-                editing=false;book.create();changedConversation()
+                editing=false;saveDraft();book.create();changedConversation()
             } label: {
-                Image(systemName:"plus").font(.system(size:15,weight:.semibold)).frame(width:34,height:34)
+                Image(systemName:"plus").font(.system(size:15,weight:.semibold)).frame(width:38,height:42)
             }.buttonStyle(.plain).foregroundStyle(Theme.accent)
                 .accessibilityLabel(L("新建会话","New conversation"))
                 .accessibilityIdentifier("aiTrayNewConversation").disabled(running != nil)
             Button {
                 editing=false;managingConversations=true
             } label: {
-                Label(L("会话","Sessions"),systemImage:"bubble.left.and.bubble.right")
-                    .font(.caption.weight(.medium)).padding(.horizontal,5).frame(height:34)
-            }.buttonStyle(.plain).foregroundStyle(Theme.accent)
+                Image(systemName:"bubble.left.and.bubble.right").font(.system(size:16))
+                    .frame(width:38,height:42)
+            }.buttonStyle(.plain).accessibilityLabel(L("切换会话","Conversations"))
                 .accessibilityIdentifier("aiConversations").disabled(running != nil)
             options
             Button { pinned.toggle() } label: {
                 Image(systemName:pinned ? "pin.fill" : "pin")
-                    .foregroundStyle(pinned ? Theme.accent : Theme.muted).frame(width:36,height:34)
+                    .foregroundStyle(pinned ? Theme.accent : Theme.muted).frame(width:38,height:42)
             }.buttonStyle(.plain)
                 .accessibilityLabel(pinned ? L("取消钉住","Unpin AI tray") : L("钉住","Pin AI tray"))
                 .accessibilityIdentifier("aiTrayPin")
@@ -287,7 +328,7 @@ struct AIControlTray: View {
         let travel=max(0,size.height-barSize.height)
         let y=barTop ?? CGFloat(savedBarY)*travel
         return Button { presentation = .expanded } label: {
-            Image(systemName:"sparkles")
+            Image(systemName:activeTurn != nil ? "ellipsis" : displayedFailure == nil ? "sparkles" : "exclamationmark")
                 .font(.system(size:12,weight:.bold))
                 .foregroundStyle(displayedFailure == nil ? Color(red:0.76,green:0.95,blue:0.88) : Color(red:1,green:0.72,blue:0.66))
                 .frame(width:barSize.width,height:barSize.height)
@@ -308,8 +349,20 @@ struct AIControlTray: View {
             .offset(x:rightEdge ? max(0,size.width-barSize.width) : 0,y:y)
     }
 
+    private var setupPrompt: some View {
+        VStack(alignment:.leading,spacing:10) {
+            Text(L("先连接模型，再告诉 AI 想让 Android 做什么。",
+                   "Connect a model, then describe what you want to do on Android."))
+                .font(.subheadline).foregroundStyle(Theme.muted).fixedSize(horizontal:false,vertical:true)
+            Button { configuringModel=true } label: {
+                Label(L("添加提供商与模型","Add a provider and model"),systemImage:"plus")
+            }.buttonStyle(AppButton(primary:true)).disabled(store.unableToLoad)
+                .accessibilityIdentifier("aiSetupModel")
+        }
+    }
+
     private var composer: some View {
-        let placeholder = resumableTurn == nil ? L("输入 AI 指令","Ask AI to control Android") : L("继续上次任务，或输入新指令","Resume the task or enter a new command")
+        let placeholder = resumableTurn == nil ? L("想让 Android 做什么？","What should Android do?") : L("继续上次任务，或输入新指令","Resume the task or enter a new command")
         let sendLabel = resumableTurn == nil ? L("发送","Send") : L("继续","Resume")
         return HStack(alignment:.bottom,spacing:6) {
             HStack(alignment:.bottom,spacing:4) {
@@ -328,14 +381,15 @@ struct AIControlTray: View {
                         .contextMenu { languages }
                 }
             }
-            .padding(.leading,10).background(Theme.field.opacity(observing && !editing ? 0.7 : 1),
+            .padding(.leading,10).background(Theme.field.opacity(activeTurn != nil && !editing ? 0.7 : 1),
                                                in:RoundedRectangle(cornerRadius:10))
             if activeTurn != nil {
                 icon("stop.fill",L("停止","Stop"),id:"aiTaskStop",action:stop)
-                    .background(Theme.field,in:RoundedRectangle(cornerRadius:10))
+                    .foregroundStyle(Theme.background).background(Color(red:1,green:0.66,blue:0.6),in:Circle())
             } else {
-                icon("arrow.up",sendLabel,id:"aiTaskStart",action:submitComposer)
-                    .background(Theme.accent.opacity(0.22),in:RoundedRectangle(cornerRadius:10))
+                icon(resumableTurn == nil ? "arrow.up" : "play.fill",sendLabel,id:"aiTaskStart",action:submitComposer)
+                    .foregroundStyle(canSubmitComposer ? Theme.background : Theme.muted)
+                    .background(canSubmitComposer ? Theme.accent : Theme.field,in:Circle())
                     .disabled(!canSubmitComposer)
                     .contextMenu { settingsActions }
             }
@@ -366,81 +420,77 @@ struct AIControlTray: View {
     }
 
     private func history(height: CGFloat) -> some View {
-        VStack(alignment:.leading,spacing:5) {
+        VStack(alignment:.leading,spacing:6) {
             HStack(spacing:6) {
                 Button {
                     historyExpanded.toggle()
                     editing=false
                 } label: {
-                    Label(L("历史","History"),systemImage:historyExpanded ? "chevron.down" : "chevron.up")
-                        .font(.caption.weight(.semibold))
+                    HStack(spacing:6) {
+                        Image(systemName:historyExpanded ? "chevron.down" : "chevron.up")
+                        Text(historyExpanded ? L("收起对话","Collapse chat") : displayedTurn?.instruction ?? "")
+                            .lineLimit(1).truncationMode(.tail)
+                    }.font(.subheadline.weight(.medium)).foregroundStyle(historyExpanded ? Theme.accent : Theme.muted)
+                        .frame(maxWidth:.infinity,minHeight:30,alignment:.leading).contentShape(Rectangle())
                 }.buttonStyle(.plain).accessibilityIdentifier("aiHistory")
-                Spacer(minLength:0)
+                if !historyExpanded, let turn=displayedTurn, turn.phase != .running { detailsButton(turn) }
             }
             if historyExpanded {
                 ScrollViewReader { scroll in
                     ScrollView {
-                        LazyVStack(alignment:.leading, spacing:9) {
+                        LazyVStack(alignment:.leading, spacing:14) {
                             ForEach(turns) { turn in historyRow(turn).id(turn.id) }
                         }
                     }.frame(maxHeight:height)
                     .onAppear { if let last=turns.last { scroll.scrollTo(last.id,anchor:.bottom) } }
                     .onChange(of:turns.count) { _ in if let last=turns.last { scroll.scrollTo(last.id,anchor:.bottom) } }
                 }
-            } else if let turn=displayedTurn {
-                HStack(alignment:.top,spacing:6) {
-                    VStack(alignment:.leading,spacing:3) {
-                        Text(turn.instruction).font(.caption.weight(.semibold)).lineLimit(1)
-                        if turn.phase != .failed, let latest=turn.outcome.isEmpty ? turn.activity.last : turn.outcome {
-                            Text(latest).font(.caption).foregroundStyle(Theme.muted).lineLimit(1)
-                        }
-                        if turn.phase != .running {messageMetrics(turn).lineLimit(2)}
-                    }
-                    Spacer(minLength:0)
-                }
-                .padding(.horizontal,4)
+            } else if let turn=displayedTurn, turn.phase != .failed && turn.phase != .running && !turn.outcome.isEmpty {
+                Text(turn.outcome).font(.subheadline).lineLimit(3)
+                    .frame(maxWidth:.infinity,alignment:.leading)
+                    .onTapGesture { historyExpanded=true }
             }
         }
     }
 
     private var options: some View {
         Menu { settingsActions } label: {
-            Image(systemName:"ellipsis").frame(width:32,height:30)
+            Image(systemName:"ellipsis").foregroundStyle(.white).frame(width:38,height:42)
         }.accessibilityLabel(L("AI 选项","AI options")).accessibilityIdentifier("aiTrayOptions")
     }
 
     private func historyRow(_ turn: AITrayTurn) -> some View {
-        VStack(alignment:.leading,spacing:5) {
-            VStack(alignment:.trailing,spacing:3) {
-                Text(turn.instruction).font(.subheadline).textSelection(.enabled)
-                    .padding(8).background(Theme.accent.opacity(0.14),in:RoundedRectangle(cornerRadius:8))
-                Text(turn.sentAt.map { $0.formatted(date:.abbreviated,time:.shortened) } ?? "—")
-                    .font(.caption2).foregroundStyle(Theme.muted)
-            }.frame(maxWidth:.infinity,alignment:.trailing)
-            if !turn.activity.isEmpty {
-                DisclosureGroup(L("执行记录","Actions")) {
-                    VStack(alignment:.leading,spacing:3) {
-                        ForEach(Array(turn.activity.enumerated()),id:\.offset) { _, label in Text(label) }
-                    }
-                }.font(.caption).foregroundStyle(Theme.muted)
-            }
-            if turn.id != displayedFailure?.id {
-                if !turn.outcome.isEmpty {
-                    Text(turn.outcome).font(.subheadline).textSelection(.enabled)
-                }
+        VStack(alignment:.leading,spacing:6) {
+            Text(turn.instruction).font(.subheadline).textSelection(.enabled)
+                .padding(.horizontal,12).padding(.vertical,9)
+                .background(Theme.accent.opacity(0.14),in:RoundedRectangle(cornerRadius:14))
+                .padding(.leading,20).frame(maxWidth:.infinity,alignment:.trailing)
+            if turn.id != displayedFailure?.id && !turn.outcome.isEmpty {
+                Text(turn.outcome).font(.subheadline).textSelection(.enabled)
+                    .fixedSize(horizontal:false,vertical:true)
                 retryButton(turn)
             }
-            if turn.phase != .running { messageMetrics(turn) }
+            HStack {
+                if let time=turn.sentAt {
+                    Text(time,style:.time).font(.caption2).foregroundStyle(Theme.muted)
+                }
+                Spacer()
+                detailsButton(turn)
+            }
         }
     }
 
-    private func messageMetrics(_ turn:AITrayTurn) -> some View {
-        let time=turn.finishedAt.map { $0.formatted(date:.abbreviated,time:.shortened) } ?? "—"
-        let duration=turn.elapsed.map { $0.formatted(.number.precision(.fractionLength(1)))+" s" } ?? "—"
-        let counts=[turn.usage?.input,turn.usage?.cached,turn.usage?.output].map { $0.map { $0.formatted() } ?? "—" }
-        let partial=turn.usageIncomplete==true && turn.usage != AIModelUsage() ? L(" · 部分"," · partial") : ""
-        return Text(time+" · "+duration+" · "+L("输入 / 缓存 / 输出 ","Input / cached / output ")+counts.joined(separator:" / ")+partial)
-            .font(.caption2).foregroundStyle(Theme.muted).accessibilityIdentifier("aiMessageMetrics")
+    private func detailsButton(_ turn:AITrayTurn) -> some View {
+        Button { editing=false;detail=turn } label: {
+            HStack(spacing:4) {
+                if let duration=turn.elapsed {
+                    Text(duration.formatted(.number.precision(.fractionLength(1)))+" s")
+                        .monospacedDigit()
+                }
+                Image(systemName:"info.circle")
+            }.font(.caption).foregroundStyle(Theme.muted).frame(minHeight:30).contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityLabel(L("任务详情","Task details"))
+            .accessibilityIdentifier("aiTurnDetails")
     }
 
     @ViewBuilder private func retryButton(_ turn: AITrayTurn) -> some View {
@@ -463,13 +513,11 @@ struct AIControlTray: View {
 
     @ViewBuilder private var settingsActions: some View {
         Button(L("AI 控制设置","AI control settings")) { providers=true }.disabled(running != nil)
-        if let choice=store.configuration.selection, let provider=store.configuration.provider(for:choice) {
-            Text(provider.name + " / " + choice.model)
-        }
+
         let skills=store.configuration.control.skills.filter(\.enabled)
         if !skills.isEmpty {
-            Menu("Skill") {
-                Button(L("无 Skill","No skill")) { selectedSkill=nil }
+            Menu(L("选择技能","Choose skill")) {
+                Button(L("不使用技能","No skill")) { selectedSkill=nil }
                 ForEach(skills) { skill in Button(skill.name) { selectedSkill=skill.id } }
             }.disabled(running != nil)
         }
@@ -556,7 +604,7 @@ struct AIControlTray: View {
             instruction=""
             persist()
         }
-        editing=false;observing=true;voiceMode=false
+        editing=false;voiceMode=false
         if compact { historyExpanded=false }
         else if turns.count==1 && retrying==nil { historyExpanded=true }
         activeTurn=turn.id

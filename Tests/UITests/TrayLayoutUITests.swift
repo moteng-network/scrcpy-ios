@@ -277,6 +277,7 @@ final class TrayLayoutUITests: XCTestCase {
         XCTAssertTrue(history.waitForExistence(timeout:8))
         let failure=app.staticTexts["aiCurrentFailure"]
         let send=app.buttons["aiTaskStart"]
+        snapshot("ai-summary")
         XCTAssertEqual(failure.label,"The model did not return a valid action.")
         XCTAssertLessThanOrEqual(failure.frame.maxY,send.frame.minY)
         history.tap()
@@ -302,7 +303,15 @@ final class TrayLayoutUITests: XCTestCase {
         XCTAssertTrue(app.buttons["runtimeDone"].waitForNonExistence(timeout:8))
         let sessions=app.buttons["aiConversations"]
         XCTAssertTrue(sessions.waitForExistence(timeout:8))
-        XCTAssertTrue(app.staticTexts["aiMessageMetrics"].label.contains("18 / 5 / 7"))
+        let details=app.buttons["aiTurnDetails"]
+        XCTAssertTrue(details.waitForExistence(timeout:5))
+        details.tap()
+        let metrics=app.staticTexts["aiMessageMetrics"]
+        XCTAssertTrue(metrics.waitForExistence(timeout:6))
+        XCTAssertEqual(metrics.label,"18 / 5 / 7")
+        snapshot("ai-task-details")
+        app.buttons["aiDetailDone"].tap()
+        XCTAssertTrue(app.buttons["aiDetailDone"].waitForNonExistence(timeout:5))
 
         let drag=app.descendants(matching:.any).matching(identifier:"aiTrayDrag").firstMatch
         let grip=drag.coordinate(withNormalizedOffset:CGVector(dx:0,dy:0.5)).withOffset(CGVector(dx:12,dy:0))
@@ -317,6 +326,7 @@ final class TrayLayoutUITests: XCTestCase {
         XCTAssertEqual(sessions.frame.midY,drag.frame.midY,accuracy:5)
         let history=app.buttons["aiHistory"]
         history.tap()
+        snapshot("ai-expanded")
         XCTAssertEqual(resize.frame.maxY-send.frame.maxY,footerGap,accuracy:2)
         history.tap()
 
@@ -327,15 +337,27 @@ final class TrayLayoutUITests: XCTestCase {
         quickNew.tap()
         XCTAssertFalse(new.exists)
         XCTAssertFalse(app.staticTexts["aiCurrentFailure"].exists)
+        let example=app.buttons["aiExampleStorage"]
+        XCTAssertTrue(example.waitForExistence(timeout:4))
+        snapshot("ai-new-chat")
+        example.tap()
+        XCTAssertTrue((app.textViews["aiTask"].value as? String)?.contains("storage") == true)
+        XCTAssertFalse(app.buttons["aiTaskStop"].exists)
 
         sessions.tap()
+        let search=app.textFields["aiConversationSearch"]
+        XCTAssertTrue(search.waitForExistence(timeout:6))
+        snapshot("ai-conversations")
+        search.tap()
+        search.typeText("weather")
+        XCTAssertEqual(app.buttons.matching(identifier:"aiConversationRow").count,1)
         let saved=app.buttons.matching(identifier:"aiConversationRow").allElementsBoundByIndex
             .first { $0.label.contains("Search for tomorrow's weather") }
         XCTAssertNotNil(saved)
         saved?.tap()
         XCTAssertTrue(new.waitForNonExistence(timeout:5))
         XCTAssertTrue(app.staticTexts["aiCurrentFailure"].waitForExistence(timeout:5))
-        XCTAssertTrue(app.staticTexts["aiMessageMetrics"].label.contains("18 / 5 / 7"))
+        XCTAssertTrue(details.exists)
 
         sessions.tap()
         if !new.waitForExistence(timeout:3),sessions.isHittable { sessions.tap() }

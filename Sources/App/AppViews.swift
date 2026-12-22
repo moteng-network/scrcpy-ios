@@ -59,6 +59,7 @@ struct FormField: View {
 struct SheetPanel<Content: View, Footer: View>: View {
     let title: String, subtitle: String
     @ObservedObject var model: AppModel
+    var alignToBottom = true
     @ViewBuilder let content: () -> Content
     @ViewBuilder let footer: () -> Footer
     var body: some View {
@@ -71,7 +72,7 @@ struct SheetPanel<Content: View, Footer: View>: View {
                 Spacer(minLength:0)
             }.padding(.horizontal,22).padding(.top,20).padding(.bottom,12)
                 .frame(maxWidth:960,alignment:.leading).frame(maxWidth:.infinity)
-            SettingsScroll(alignToBottom:true) {
+            SettingsScroll(alignToBottom:alignToBottom) {
                 VStack(alignment:.leading,spacing:16) { NoticeBanner(model:model); content() }
                     .padding(22).frame(maxWidth:960,alignment:.leading).frame(maxWidth:.infinity)
             } footer: { footer().padding(.horizontal,22) }
