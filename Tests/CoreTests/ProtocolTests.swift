@@ -18,6 +18,36 @@ final class ProtocolTests: XCTestCase {
         let decoded = try AdbPacket.decode(header: header, payload: Data("device::\0".utf8))
         XCTAssertEqual(decoded.command, AdbPacket.code("CNXN")); XCTAssertEqual(decoded.arg1, 4096)
     }
+    func testForwardHandshake() throws {
+        let stream = AdbStream(id: 1, connection: nil)
+        XCTAssertThrowsError(try stream.readForwardHandshake(timeout: 0.01))
+        stream.enqueue(Data([0, 42]))
+        XCTAssertTrue(try stream.readForwardHandshake(timeout: 1))
+        XCTAssertEqual(try stream.read(1), Data([42]))
+        stream.enqueue(Data([1]))
+        XCTAssertThrowsError(try stream.readForwardHandshake(timeout: 1))
+        stream.close()
+        XCTAssertFalse(try stream.readForwardHandshake(timeout: 1))
+        XCTAssertThrowsError(try stream.flush())
+    }
+
+    func testControlBatchPreservesTouchSequenceAcrossAcknowledgements() throws {
+        var batch = ControlBatch(), expected = Data(), sent = Data()
+        for i in 0...121 {
+            let message = Control.touch(action: i == 0 ? 0 : i == 121 ? 1 : 2, pointer: 7,
+                                        x: i, y: 20, width: 1080, height: 2340, pressure: 1)
+            expected.append(message)
+            XCTAssertEqual(try batch.append(message), i % 5 == 0)
+            if i % 5 == 4 { sent.append(batch.take()) }
+        }
+        sent.append(batch.take())
+        XCTAssertEqual(sent, expected)
+        for _ in 0..<256 { _ = try batch.append(Data([5])) }
+        XCTAssertThrowsError(try batch.append(Data([5])))
+        XCTAssertEqual(batch.take().count, 256)
+        XCTAssertTrue(try batch.append(Data([5])))
+    }
+
     func testTouchWireFormat() {
         let bytes = Control.touch(action: 0, pointer: 42, x: 10, y: 20, width: 1080, height: 2340, pressure: 1)
         XCTAssertEqual(bytes.count, 32); XCTAssertEqual(bytes.uint64BE(2), 42); XCTAssertEqual(bytes.uint32BE(10), 10)
@@ -64,7 +94,7 @@ final class ProtocolTests: XCTestCase {
     }
     func testOldProfileDefaults() throws {
         let value = try JSONDecoder().decode(Profile.self, from: Data(#"{"host":"device.example","port":5555}"#.utf8))
-        XCTAssertFalse(value.forwardMic); XCTAssertTrue(value.forwardAudio); XCTAssertTrue(value.showNavigation)
+        XCTAssertFalse(value.forwardMic); XCTAssertTrue(value.forwardAudio); XCTAssertTrue(value.showNavigation); XCTAssertTrue(value.edgeGestures)
     }
     func testAndroidPublicKeyAndSignature() throws {
         let identity = try AdbIdentity(persistent: false), publicBytes = try identity.adbPublicKey()

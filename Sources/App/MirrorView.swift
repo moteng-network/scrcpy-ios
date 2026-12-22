@@ -28,8 +28,8 @@ struct MirrorView: View {
         }.overlay {
             FloatingTray(model: model, showText: showText, showDisconnect: { confirmDisconnect = true })
         }.overlay {
-            if ai != .closed && !model.pipActive {
-                AIControlTray(model:model,store:model.aiProviders,access:model.aiControlAccess,
+            if model.aiEnabled && ai != .closed && !model.pipActive {
+                AIControlTray(model:model,store:model.aiProviders,
                               conversationProfile:model.profile.id,shortcutRect:aiShortcutRect,presentation:$ai)
             }
         }
@@ -44,17 +44,17 @@ struct MirrorView: View {
                         status.frame(width:44).padding(.vertical,22)
                         canvas.frame(maxWidth:.infinity,maxHeight:.infinity)
                         if model.keyboardVisible && !model.profile.viewOnly { VirtualKeyboard(model:model,showText:showText,compact:true).frame(width:min(380,geometry.size.width*0.45)) }
-                        VStack(spacing:7) { Spacer(minLength:0); if model.profile.showNavigation { back(42); home(42); recent(42) }; keyboard(42); ai(42); settings(42); Spacer(minLength:0) }.padding(.vertical,8)
+                        VStack(spacing:7) { Spacer(minLength:0); if model.profile.showNavigation { back(42); home(42); recent(42) }; keyboard(42); if model.aiEnabled { ai(42) }; settings(42); Spacer(minLength:0) }.padding(.vertical,8)
                     }.padding(.horizontal,5)
                 } else {
                     canvas.frame(maxWidth:.infinity,maxHeight:.infinity)
                     if model.keyboardVisible && !model.profile.viewOnly { VirtualKeyboard(model:model,showText:showText).padding(.horizontal,4).padding(.top,4) }
-                    let width = min(42, max(26, (geometry.size.width - 80) / 6))
+                    let width = min(42, max(26, (geometry.size.width - 80) / (model.aiEnabled ? 6 : 5)))
                     HStack(spacing:6) {
                         status.frame(minWidth:0,maxWidth:.infinity)
                         if model.profile.showNavigation { HStack(spacing:4) { back(width); home(width); recent(width) } }
                         Spacer(minLength:0)
-                        HStack(spacing:4) { keyboard(width); ai(width); settings(width) }
+                        HStack(spacing:4) { keyboard(width); if model.aiEnabled { ai(width) }; settings(width) }
                     }.frame(height:50).padding(.horizontal,6).padding(.top,3)
                 }
             }

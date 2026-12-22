@@ -18,9 +18,18 @@ struct ApplicationSettings: View {
             VStack(alignment:.leading,spacing:16) {
                 deviceName
                 LanguageRow(model:model)
-                Button { aiSettings = true } label: {
-                    Label(L("AI 控制","AI control"), systemImage: "cpu")
-                }.buttonStyle(AppButton()).accessibilityIdentifier("aiProviders")
+                VStack(alignment: .leading, spacing: 8) {
+                    Toggle(L("AI 控制（实验性）","AI control (experimental)"), isOn: $model.aiEnabled)
+                        .accessibilityIdentifier("aiEnabled")
+                    Text(L("App 不额外收费，需自备模型 API 密钥，提供商可能收费。执行任务时，指令和远端界面内容会发送给所选提供商。AI 会操作设备，可能出错。",
+                           "No extra app charge. Bring your own API key. Your provider may charge for usage and receives your instructions and remote screen content during tasks. AI can operate the device and make mistakes."))
+                        .font(.caption).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
+                    if model.aiEnabled {
+                        Button { aiSettings = true } label: {
+                            Label(L("AI 控制设置","AI control settings"), systemImage: "cpu")
+                        }.buttonStyle(AppButton()).accessibilityIdentifier("aiProviders")
+                    }
+                }
                 Button { showingAbout = true } label: {
                     Label(L("关于","About"), systemImage: "info.circle")
                 }.buttonStyle(AppButton()).accessibilityIdentifier("appAbout")
@@ -79,11 +88,14 @@ struct RuntimeSettings: View {
                 VStack(alignment:.leading,spacing:20) {
                     HStack { Button { model.rotate(right:false) } label: { Label(L("向左旋转","Rotate left"),systemImage:"rotate.left") }.accessibilityIdentifier("rotateLeft"); Button { model.rotate(right:true) } label: { Label(L("向右旋转","Rotate right"),systemImage:"rotate.right") }.accessibilityIdentifier("rotateRight") }.buttonStyle(AppButton()).disabled(model.profile.viewOnly)
                     Toggle(L("展示虚拟按键","Show navigation keys"),isOn:model.option(\.showNavigation)).accessibilityIdentifier("opt.navigation")
+                    Toggle(L("边缘导航手势","Edge navigation gestures"),isOn:model.option(\.edgeGestures)).accessibilityIdentifier("opt.edgeGestures")
                     Toggle(L("充电时保持远端唤醒","Keep remote awake while charging"),isOn:model.option(\.stayAwake)).accessibilityIdentifier("opt.awake")
                     Toggle(L("同步远端屏幕方向","Sync remote orientation"),isOn:model.option(\.syncRotation)).disabled(model.profile.viewOnly).accessibilityIdentifier("opt.rotation")
-                    Button(action:showAI, label: { Label(L("AI 控制","AI control"),systemImage:"cpu") })
-                        .buttonStyle(AppButton()).disabled(!model.ready || model.profile.viewOnly)
-                        .accessibilityIdentifier("aiControl")
+                    if model.aiEnabled {
+                        Button(action:showAI, label: { Label(L("AI 控制","AI control"),systemImage:"cpu") })
+                            .buttonStyle(AppButton()).disabled(!model.ready || model.profile.viewOnly)
+                            .accessibilityIdentifier("aiControl")
+                    }
                 }
             } trailing: {
                 VStack(alignment:.leading,spacing:20) {

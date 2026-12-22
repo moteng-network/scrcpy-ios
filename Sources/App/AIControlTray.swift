@@ -6,7 +6,6 @@ enum AITrayPresentation { case closed, expanded, collapsed }
 struct AIControlTray: View {
     @ObservedObject var model: AppModel
     @ObservedObject var store: AIProviderStore
-    @ObservedObject var access: AIControlAccess
     let conversationProfile: UUID
     let shortcutRect: CGRect
     @Binding var presentation: AITrayPresentation
@@ -54,7 +53,6 @@ struct AIControlTray: View {
     @State private var historyExpanded = false
     @State private var observing = false
     @State private var voiceMode = false
-    @State private var purchasing = false
     @State private var providers = false
     @State private var selectedSkill: UUID?
     @State private var approval: MCPApproval?
@@ -78,11 +76,9 @@ struct AIControlTray: View {
                     windowHeader(in:size).layoutPriority(2)
                     VStack(spacing:7) {
                         contents(historyHeight:historyHeight,fixedHeight:height != nil)
-                        if access.unlocked {
-                            if store.configuration.selection == nil {
-                                Button(L("配置模型","Configure model")) { providers = true }.buttonStyle(AppButton())
-                            } else { composer.padding(.trailing,20).layoutPriority(2) }
-                        }
+                        if store.configuration.selection == nil {
+                            Button(L("配置模型","Configure model")) { providers = true }.buttonStyle(AppButton())
+                        } else { composer.padding(.trailing,20).layoutPriority(2) }
                     }
                 }
                 .padding(.horizontal,8)
@@ -113,13 +109,6 @@ struct AIControlTray: View {
         .transaction { $0.disablesAnimations=true }
         .task {
             book = AITrayHistory.load(profile: conversationProfile)
-            await access.refresh()
-            if !access.unlocked {
-                do {
-                    try await access.loadProduct()
-                    if access.product == nil { status = L("商店商品暂不可用。","The store product is unavailable.") }
-                } catch { status = L("无法连接 App Store。","Could not connect to the App Store.") }
-            }
         }
         .sheet(isPresented: $providers) {
             AIControlSettingsView(model: model, store: store).presentationDetents([.large])
@@ -157,33 +146,28 @@ struct AIControlTray: View {
 
     private func contents(historyHeight: CGFloat,fixedHeight:Bool) -> some View {
         VStack(spacing:7) {
-            if access.unlocked {
-                if !turns.isEmpty { history(height:historyHeight) }
-                if fixedHeight { Spacer(minLength:0) }
-                if let failure = displayedFailure {
-                    HStack(spacing:8) {
-                        Image(systemName:"exclamationmark.circle.fill").accessibilityHidden(true)
-                        Text(failure.outcome).font(.caption.weight(.medium))
-                            .lineLimit(2).frame(maxWidth:.infinity,alignment:.leading)
-                            .accessibilityIdentifier("aiCurrentFailure")
-                        retryButton(failure)
-                    }
-                    .foregroundStyle(Color(red:1,green:0.77,blue:0.72))
-                    .padding(.horizontal,8).padding(.vertical,4).frame(minHeight:36)
-                    .background(Color(red:0.25,green:0.16,blue:0.18),in:RoundedRectangle(cornerRadius:8))
-                    .layoutPriority(1)
+            if !turns.isEmpty { history(height:historyHeight) }
+            if fixedHeight { Spacer(minLength:0) }
+            if let failure = displayedFailure {
+                HStack(spacing:8) {
+                    Image(systemName:"exclamationmark.circle.fill").accessibilityHidden(true)
+                    Text(failure.outcome).font(.caption.weight(.medium))
+                        .lineLimit(2).frame(maxWidth:.infinity,alignment:.leading)
+                        .accessibilityIdentifier("aiCurrentFailure")
+                    retryButton(failure)
                 }
-                if voiceMode { voiceControls }
-                if (editing || voiceMode), let choice=store.configuration.selection,
-                   let provider=store.configuration.provider(for:choice) {
-                    Text(L("任务和界面内容将发送给 ","The task and screen content are sent to ") + provider.name)
-                        .font(.caption2).foregroundStyle(Theme.muted).frame(maxWidth:.infinity,alignment:.leading)
-                }
-                if !status.isEmpty { statusLine }
-            } else {
-                paywall
-                if !status.isEmpty { statusLine }
+                .foregroundStyle(Color(red:1,green:0.77,blue:0.72))
+                .padding(.horizontal,8).padding(.vertical,4).frame(minHeight:36)
+                .background(Color(red:0.25,green:0.16,blue:0.18),in:RoundedRectangle(cornerRadius:8))
+                .layoutPriority(1)
             }
+            if voiceMode { voiceControls }
+            if (editing || voiceMode), let choice=store.configuration.selection,
+               let provider=store.configuration.provider(for:choice) {
+                Text(L("任务和界面内容将发送给 ","The task and screen content are sent to ") + provider.name)
+                    .font(.caption2).foregroundStyle(Theme.muted).frame(maxWidth:.infinity,alignment:.leading)
+            }
+            if !status.isEmpty { statusLine }
         }
     }
 
@@ -223,7 +207,7 @@ struct AIControlTray: View {
         let width = min(maxWidth, max(220,resizeStart.map { $0.width + resizeDelta.width } ?? (savedWidth > 0 ? savedWidth : 560)))
         let baseHeight = savedHeight > 0 ? CGFloat(savedHeight) : measuredHeight
         let requestedHeight = resizeStart.map { $0.height + resizeDelta.height } ?? baseHeight
-        let minimum: CGFloat = !access.unlocked ? 216 : turns.isEmpty ? 156 : displayedFailure == nil ? 186 : 222
+        let minimum: CGFloat = turns.isEmpty ? 156 : displayedFailure == nil ? 186 : 222
         let height = min(maxHeight,resizeStart != nil || savedHeight > 0 ? max(minimum,requestedHeight) : requestedHeight)
         let travelX=max(0,maxWidth-width), travelY=max(0,maxHeight-height)
         let delta=moving ?? moveDelta
@@ -252,22 +236,20 @@ struct AIControlTray: View {
             .accessibilityElement(children:.ignore)
             .accessibilityLabel(L("移动 AI 浮层","Move AI tray"))
             .accessibilityIdentifier("aiTrayDrag")
-            if access.unlocked {
-                Button {
-                    editing=false;book.create();changedConversation()
-                } label: {
-                    Image(systemName:"plus").font(.system(size:15,weight:.semibold)).frame(width:34,height:34)
-                }.buttonStyle(.plain).foregroundStyle(Theme.accent)
-                    .accessibilityLabel(L("新建会话","New conversation"))
-                    .accessibilityIdentifier("aiTrayNewConversation").disabled(running != nil)
-                Button {
-                    editing=false;managingConversations=true
-                } label: {
-                    Label(L("会话","Sessions"),systemImage:"bubble.left.and.bubble.right")
-                        .font(.caption.weight(.medium)).padding(.horizontal,5).frame(height:34)
-                }.buttonStyle(.plain).foregroundStyle(Theme.accent)
-                    .accessibilityIdentifier("aiConversations").disabled(running != nil)
-            }
+            Button {
+                editing=false;book.create();changedConversation()
+            } label: {
+                Image(systemName:"plus").font(.system(size:15,weight:.semibold)).frame(width:34,height:34)
+            }.buttonStyle(.plain).foregroundStyle(Theme.accent)
+                .accessibilityLabel(L("新建会话","New conversation"))
+                .accessibilityIdentifier("aiTrayNewConversation").disabled(running != nil)
+            Button {
+                editing=false;managingConversations=true
+            } label: {
+                Label(L("会话","Sessions"),systemImage:"bubble.left.and.bubble.right")
+                    .font(.caption.weight(.medium)).padding(.horizontal,5).frame(height:34)
+            }.buttonStyle(.plain).foregroundStyle(Theme.accent)
+                .accessibilityIdentifier("aiConversations").disabled(running != nil)
             options
             Button { pinned.toggle() } label: {
                 Image(systemName:pinned ? "pin.fill" : "pin")
@@ -379,7 +361,7 @@ struct AIControlTray: View {
     }
 
     private var canSend: Bool {
-        running == nil && access.unlocked && model.aiSession != nil && store.configuration.selection != nil &&
+        running == nil && model.aiSession != nil && store.configuration.selection != nil &&
             !voice.busy && !voice.recording
     }
 
@@ -473,24 +455,6 @@ struct AIControlTray: View {
         }
     }
 
-    private var paywall: some View {
-        VStack(spacing:8) {
-            Text(L("一次购买解锁 AI 控制。模型费用由所选提供商结算。",
-                   "Unlock AI control with a one-time purchase. The chosen provider bills model usage.")).font(.subheadline)
-            if let product = access.product {
-                Button(L("解锁 AI 控制","Unlock AI control") + " · " + product.displayPrice) {
-                    performPurchase { try await access.purchase() }
-                }.buttonStyle(AppButton(primary:true)).disabled(purchasing)
-            }
-            Button(L("恢复购买","Restore purchases")) {
-                performPurchase {
-                    try await access.restore()
-                    if !access.unlocked { status=L("没有可恢复的购买。","No purchase to restore.") }
-                }
-            }.buttonStyle(AppButton()).disabled(purchasing)
-        }
-    }
-
     private func icon(_ symbol:String,_ title:String,id:String,action:@escaping () -> Void) -> some View {
         Button(action:action) {
             Image(systemName:symbol).font(.system(size:16,weight:.semibold)).frame(width:38,height:38)
@@ -554,16 +518,6 @@ struct AIControlTray: View {
         guard let index=turns.firstIndex(where:{$0.id==id}) else { return }
         edit(&turns[index])
         persist()
-    }
-
-    @MainActor private func performPurchase(_ operation:@escaping @MainActor () async throws -> Void) {
-        guard !purchasing else { return }
-        purchasing=true
-        Task {
-            defer { purchasing=false }
-            do { try await operation() }
-            catch { status=L("商店操作失败，请稍后重试。","The store operation failed. Please try again.") }
-        }
     }
 
     @MainActor private func stop() {
@@ -1079,7 +1033,7 @@ struct AIControlTray: View {
 
     @MainActor private func check(_ session: ScrcpySession) throws {
         try Task.checkCancellation()
-        guard model.aiSession === session, access.unlocked else { throw AIControlFailure.disconnected }
+        guard model.aiSession === session else { throw AIControlFailure.disconnected }
     }
 
     @MainActor private func waitForInteractiveDisplay(_ session: ScrcpySession) async throws {

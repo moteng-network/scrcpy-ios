@@ -6,10 +6,11 @@ final class TrayLayoutUITests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
     }
     override func tearDownWithError() throws { XCUIDevice.shared.orientation = .portrait }
-    private func launch(mirror: Bool = false, viewOnly: Bool = false, reset: Bool = true) -> XCUIApplication {
+    private func launch(mirror: Bool = false, viewOnly: Bool = false, reset: Bool = true, ai: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages","(en)","-AppleLocale","en_US"]
         if reset { app.launchArguments.append("--ui-test-reset") }
+        if ai { app.launchArguments.append("--ui-test-ai") }
         if mirror { app.launchArguments.append("--ui-test-mirror") }
         if viewOnly { app.launchArguments.append("--ui-test-view-only") }
         app.launch()
@@ -262,7 +263,7 @@ final class TrayLayoutUITests: XCTestCase {
     }
     func testAITrayKeepsLatestFailureVisibleAboveComposer() {
         let app=XCUIApplication()
-        app.launchArguments=["--ui-test-mirror","--ui-test-reset","--ui-test-ai-failure","-AppleLanguages","(en)","-AppleLocale","en_US"]
+        app.launchArguments=["--ui-test-mirror","--ui-test-reset","--ui-test-ai","--ui-test-ai-failure","-AppleLanguages","(en)","-AppleLocale","en_US"]
         app.launchEnvironment["SCRCPY_AI_TEST_STORE"]=UUID().uuidString
         app.launch()
         let runtime=app.buttons["runtimeSettings"]
@@ -288,7 +289,7 @@ final class TrayLayoutUITests: XCTestCase {
 
     func testAITrayManagesConversationsAndAnchorsComposer() {
         let app=XCUIApplication()
-        app.launchArguments=["--ui-test-mirror","--ui-test-reset","--ui-test-ai-failure","-AppleLanguages","(en)","-AppleLocale","en_US"]
+        app.launchArguments=["--ui-test-mirror","--ui-test-reset","--ui-test-ai","--ui-test-ai-failure","-AppleLanguages","(en)","-AppleLocale","en_US"]
         app.launchEnvironment["SCRCPY_AI_TEST_STORE"]=UUID().uuidString
         app.launch()
         let runtime=app.buttons["runtimeSettings"]
@@ -350,8 +351,17 @@ final class TrayLayoutUITests: XCTestCase {
         XCTAssertTrue(delete.waitForNonExistence(timeout:5))
     }
 
-    func testAITrayMoveResizePinAndEdgeHandle() {
+    func testAIHiddenByDefault() {
         let app = launch(mirror:true)
+        XCTAssertTrue(app.buttons["runtimeSettings"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["mirrorAIControl"].exists)
+        app.buttons["runtimeSettings"].tap()
+        XCTAssertTrue(app.buttons["runtimeDone"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["aiControl"].exists)
+    }
+
+    func testAITrayMoveResizePinAndEdgeHandle() {
+        let app = launch(mirror:true, ai:true)
         let runtime = app.buttons["runtimeSettings"]
         XCTAssertTrue(runtime.waitForExistence(timeout: 15))
         runtime.tap()
@@ -509,7 +519,9 @@ final class TrayLayoutUITests: XCTestCase {
         XCTAssertEqual(app.buttons["trayMore"].label,"More")
     }
     func testViewOnlyDisablesRemoteActions() {
-        let app = launch(mirror:true,viewOnly:true)
+        let app = launch(mirror:true,viewOnly:true,ai:true)
+        XCTAssertTrue(app.buttons["mirrorAIControl"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["mirrorAIControl"].isEnabled)
         XCTAssertTrue(app.buttons["trayToggle"].waitForExistence(timeout:15))
         app.buttons["trayToggle"].tap(); app.buttons["trayMore"].tap()
         for id in ["trayBack","trayHome","trayRecents","trayRotateLeft","trayRotateRight","trayNotifications","trayQuickSettings","trayText","trayScreenOff","trayScreenOn","trayPowerKey"] {

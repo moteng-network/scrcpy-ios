@@ -85,15 +85,7 @@ final class AIProviderTests: XCTestCase {
         XCTAssertEqual(replay.providers.first?.models, value.models)
     }
 
-    func testPairedEndpointPrefersGUIDAndRejectsAmbiguousAddress() throws {
-        let host = "192.0.2.1"
-        let pairing = AdbService(name: "studio-test", host: host, port: 5000, pairing: true)
-        let wrong = AdbService(name: "other", host: host, port: 5001, pairing: false)
-        let match = AdbService(name: "adb-device-aa", host: host, port: 5002, pairing: false)
-        XCTAssertEqual(AdbService.pairedEndpoint(in: [pairing,wrong,match], guid:"adb-device",host:host,pairingPort:5000), match)
-        XCTAssertNil(AdbService.pairedEndpoint(in:[pairing,wrong,match],guid:nil,host:host,pairingPort:5000))
-        XCTAssertEqual(AdbService.pairedEndpoint(in:[pairing,match],guid:nil,host:host,pairingPort:5000),match)
-    }
+
 
     func testPowerAndStorageActionsDoNotRequireAUIElement() throws {
         let wake = try AIControlMove.parse(#"{"action":"display","on":true}"#)

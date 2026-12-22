@@ -35,8 +35,10 @@ private final class ProfileStore {
 }
 
 @MainActor final class AppModel: NSObject, ObservableObject, AVPictureInPictureControllerDelegate, AVPictureInPictureSampleBufferPlaybackDelegate {
-    let aiProviders = AIProviderStore()
-    let aiControlAccess = AIControlAccess()
+    lazy var aiProviders = AIProviderStore()
+    @Published var aiEnabled = UserDefaults.standard.bool(forKey: "ai.enabled") {
+        didSet { UserDefaults.standard.set(aiEnabled, forKey: "ai.enabled") }
+    }
     @Published var profile = Profile()
     @Published var host = ""
     @Published var port = "5555"
@@ -75,6 +77,7 @@ private final class ProfileStore {
         do { let store = try ProfileStore(); self.store = store
             #if DEBUG
             if CommandLine.arguments.contains("--ui-test-reset") {
+                aiEnabled = false
                 try? FileManager.default.removeItem(at:store.file)
                 for key in UserDefaults.standard.dictionaryRepresentation().keys where key.hasPrefix("controls.tray.") || key.hasPrefix("controls.map.") || key.hasPrefix("ai.tray.") {
                     UserDefaults.standard.removeObject(forKey:key)
@@ -85,6 +88,7 @@ private final class ProfileStore {
         } catch { notice = L("无法读取已保存配置：", "Cannot read saved profiles: ") + userMessage(error) }
         #if DEBUG
         let env = ProcessInfo.processInfo.environment
+        if CommandLine.arguments.contains("--ui-test-ai") { aiEnabled = true }
         if let testHost = env["SCRCPY_TEST_HOST"] { host = testHost; port = env["SCRCPY_TEST_PORT"] ?? "5555"; profile.forwardAudio = env["SCRCPY_TEST_AUDIO"] == "1"; profile.syncRotation = false; if let codec = env["SCRCPY_TEST_CODEC"] { profile.codec = codec } }
         if CommandLine.arguments.contains("--ui-test-mirror") {
             active = true; ready = true; status = "Preview"; profile.forwardAudio = false
@@ -170,7 +174,7 @@ private final class ProfileStore {
         case \.forwardMic: audio?.configure(playback: profile.forwardAudio, microphone: profile.forwardMic && !profile.viewOnly); session?.setMicrophone(value)
         case \.syncRotation: session?.setSyncRotation(value)
         case \.stayAwake: session?.setAwake(value)
-        case \.showNavigation: cancelInput?()
+        case \.showNavigation, \.edgeGestures: cancelInput?()
         default: break
         }
         persistRuntime()
@@ -251,7 +255,7 @@ private final class ProfileStore {
     func orientation(_ landscape: Bool) { guard self.landscape != landscape else { return }; cancelInput?(); resetModifiers?(); self.landscape = landscape; session?.orientation(landscape: landscape) }
     func rotate(right: Bool) { cancelInput?(); session?.rotate(right: right) }
     func key(_ code: UInt32, meta: UInt32 = 0) { if !profile.viewOnly { session?.key(code, meta: meta) } }
-    var aiSession: ScrcpySession? { ready && !profile.viewOnly ? session : nil }
+    var aiSession: ScrcpySession? { aiEnabled && ready && !profile.viewOnly ? session : nil }
     func touch(_ action: UInt8, pointer: UInt64, x: Int, y: Int, pressure: Double) { session?.send(Control.touch(action: action, pointer: pointer, x: x, y: y, width: videoWidth, height: videoHeight, pressure: pressure)) }
     func expandNotifications() { guard !profile.viewOnly else { return }; cancelInput?(); session?.expandNotifications() }
     func expandSettings() { guard !profile.viewOnly else { return }; cancelInput?(); session?.expandSettings() }

@@ -100,8 +100,11 @@ final class ScrcpyUITests: XCTestCase {
         } else {
             XCTAssertTrue(app.images["pairingQRCode"].waitForExistence(timeout:10)); print("PAIR_QR_READY"); snapshot(app,"pairing-live-qr")
         }
+        XCTAssertTrue(app.descendants(matching:.any).matching(identifier:"pairingSuccess").firstMatch.waitForExistence(timeout:80)); snapshot(app,"wireless-paired")
+        XCTAssertEqual(app.textFields["pairedConnectPort"].value as? String,"15555")
+        app.buttons["connectPaired"].tap()
         let state=app.staticTexts["connectionState"]
-        XCTAssertTrue(state.waitForExistence(timeout:85))
+        XCTAssertTrue(state.waitForExistence(timeout:15))
         let deadline=Date().addingTimeInterval(90)
         while state.value as? String != "ready" && Date()<deadline { sleep(1) }
         XCTAssertEqual(state.value as? String,"ready"); snapshot(app,"wireless-tls-video")

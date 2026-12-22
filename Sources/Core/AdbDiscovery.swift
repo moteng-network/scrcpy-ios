@@ -4,16 +4,6 @@ import Darwin
 public struct AdbService: Identifiable, Equatable {
     public let name: String, host: String, port: Int, pairing: Bool
     public var id: String { (pairing ? "pair:" : "connect:")+name }
-
-    public static func pairedEndpoint(in services: [AdbService], guid: String?, host: String,
-                                      pairingPort: Int) -> AdbService? {
-        let connect = services.filter { !$0.pairing && ($0.host != host || $0.port != pairingPort) }
-        if let guid, let exact = connect.first(where: { $0.name == guid || $0.name.hasPrefix(guid + "-") }) {
-            return exact
-        }
-        let sameAddress = connect.filter { $0.host == host }
-        return sameAddress.count == 1 ? sameAddress.first : nil
-    }
 }
 
 /// Bonjour callbacks are scheduled on the main run loop. Pairing and TLS I/O

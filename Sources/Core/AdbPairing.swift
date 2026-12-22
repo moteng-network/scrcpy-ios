@@ -15,8 +15,6 @@ public struct PairingChallenge {
     }
 }
 
-public struct AdbPairingResponseInterrupted: Error {}
-
 public final class AdbPairingClient {
     private let transport: SocketTransport
     private let identity: AdbIdentity
@@ -49,7 +47,7 @@ public final class AdbPairingClient {
         let encryptedCount=info.withUnsafeBytes { sc_pair_encrypt(pairing,$0.bindMemory(to:UInt8.self).baseAddress,info.count,&encrypted,encrypted.count) }
         guard encryptedCount == 8208 else { throw ScrcpyError.message("Cannot encrypt pairing identity") }
         try writePacket(type:1,bytes:Data(encrypted))
-        let response=try readPacket(type:1,limit:8208, finalResponse:true)
+        let response=try readPacket(type:1,limit:8208)
         var decrypted=[UInt8](repeating:0,count:8208)
         let length=response.withUnsafeBytes { sc_pair_decrypt(pairing,$0.bindMemory(to:UInt8.self).baseAddress,response.count,&decrypted,decrypted.count) }
         guard length == 8192, decrypted[0] == 1 else { throw ScrcpyError.message("Pairing failed; check the code and keep the Android pairing window open") }
@@ -58,16 +56,9 @@ public final class AdbPairingClient {
         return guid
     }
     private func writePacket(type: UInt8, bytes: Data) throws { var header=Data([1,type]); header.appendBE(UInt32(bytes.count)); try transport.write(header+bytes) }
-    private func readPacket(type: UInt8, limit: Int, finalResponse: Bool = false) throws -> Data {
-        func read(_ length: Int) throws -> Data {
-            do { return try transport.read(length) }
-            catch {
-                if finalResponse { throw AdbPairingResponseInterrupted() }
-                throw error
-            }
-        }
-        let header=try read(6), size=Int(header.uint32BE(2))
+    private func readPacket(type: UInt8, limit: Int) throws -> Data {
+        let header=try transport.read(6), size=Int(header.uint32BE(2))
         guard header[0] == 1, header[1] == type, size > 0, size <= limit else { throw ScrcpyError.message("Invalid pairing packet") }
-        return try read(size)
+        return try transport.read(size)
     }
 }

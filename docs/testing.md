@@ -4,6 +4,10 @@
 
 在 Mac 先执行 `scripts/build-crypto.sh macosx`，再运行 `xcrun swift test`。覆盖 ADB 包校验、触摸布局、组合键释放、文字字节上限、Annex B 拆分、字符键码、配置兼容默认值及 Android RSA 公钥 / 签名。
 
+`testDelayedControlAckAndEarlyForwardClose` 在本机回环地址模拟 ADB 服务，分别让视频和音频的第一次转发在 OKAY 后关闭，重试时发送握手和首帧。控制通道每次延迟 43 毫秒确认，检查 122 个触摸事件的完整字节序列和写入次数。此测试不涉及真实解码或设备。
+
+`AIProviderUITests` 验证实验开关首次关闭、手动开启、关闭和重启后的状态，以及模型与工具配置。使用独立的测试配置，不调用外部模型。`TrayLayoutUITests` 检查默认隐藏、仅观看禁用和浮层交互。
+
 完整 UI 测试：
 
 ```sh

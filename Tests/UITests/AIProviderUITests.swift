@@ -1,11 +1,30 @@
 import XCTest
 
 final class AIProviderUITests: XCTestCase {
+    func testManualOptInPersistsAndCanBeDisabled() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-test-reset"]
+        app.launch()
+        let toggle = app.switches["aiEnabled"]
+        let settings = app.buttons["aiProviders"]
+        for expected in ["0", "1", "0"] {
+            app.buttons["appSettings"].tap()
+            XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+            XCTAssertEqual(toggle.value as? String, expected)
+            XCTAssertEqual(settings.exists, expected == "1")
+            if expected == "0" && app.launchArguments.isEmpty { break }
+            toggle.tap()
+            app.terminate()
+            app.launchArguments = []
+            app.launch()
+        }
+    }
+
     func testAIControlSettingsShowsSectionsAndRemembersToolSelection() {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchEnvironment["SCRCPY_AI_TEST_STORE"] = UUID().uuidString
-        app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launchArguments = ["--ui-test-ai", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         func showTools() {
             app.buttons["appSettings"].tap()
             app.buttons["aiProviders"].tap()
@@ -33,7 +52,7 @@ final class AIProviderUITests: XCTestCase {
         let store = UUID().uuidString
         let app = XCUIApplication()
         app.launchEnvironment["SCRCPY_AI_TEST_STORE"] = store
-        app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launchArguments = ["--ui-test-ai", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         func showProviders() {
             app.buttons["appSettings"].tap()
             app.buttons["aiProviders"].tap()

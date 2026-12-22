@@ -16,6 +16,24 @@ public enum DisplayControlTrace {
 }
 #endif
 
+// Protected by the session lock. Only the first message schedules a writer.
+struct ControlBatch {
+    private var bytes = Data()
+    private var count = 0
+
+    mutating func append(_ message: Data) throws -> Bool {
+        guard count < 256 else { throw ScrcpyError.message("Control queue congested") }
+        bytes.append(message)
+        count += 1
+        return count == 1
+    }
+
+    mutating func take() -> Data {
+        defer { self = ControlBatch() }
+        return bytes
+    }
+}
+
 public final class ScrcpySession {
     public var onStatus: ((String) -> Void)?
     public var onReady: ((String) -> Void)?
@@ -33,8 +51,9 @@ public final class ScrcpySession {
     private var connection: AdbConnection?, control: AdbStream?, settings: RemoteSettings?
     private var videoShell: AdbStream?, audioShell: AdbStream?, audioStream: AdbStream?, microphoneShell: AdbStream?, microphoneStream: AdbStream?
     private var closing = false, connected = false, rendered = false, microphoneUploaded = false
-    private var audioEpoch = 0, microphoneEpoch = 0, controlPending = 0, micPending = 0
+    private var audioEpoch = 0, microphoneEpoch = 0, micPending = 0
     private var audioQueue = DispatchQueue(label: "scrcpy.audio.settings"), micQueue = DispatchQueue(label: "scrcpy.mic.settings")
+    private var controlBatch = ControlBatch()
     private let controlQueue = DispatchQueue(label: "scrcpy.control"), pcmQueue = DispatchQueue(label: "scrcpy.mic.pcm")
     private let id = String(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(8)).lowercased()
     private var serverPath: String { "/data/local/tmp/scrcpy-ios-\(id).jar" }
@@ -236,14 +255,16 @@ public final class ScrcpySession {
     /// Some ADB daemons (e.g. altdb) acknowledge OPEN before connecting and send CLSE when the socket
     /// does not exist yet, like `adb forward`. scrcpy's tunnel_forward dummy byte tells a real
     /// connection apart, so read it inside the retry loop, as the desktop client does.
-    private func openSocket(_ adb: AdbConnection, name: String, dummyByte: Bool = false) throws -> AdbStream {
+    private func openSocket(_ adb: AdbConnection, name: String, dummyByte: Bool = false, audioGeneration: Int? = nil) throws -> AdbStream {
         for _ in 0..<100 {
-            guard active else { throw ScrcpyError.message("Cancelled") }
+            guard active, audioGeneration.map(audioCurrent) ?? true else { throw ScrcpyError.message("Cancelled") }
             if let stream = try? adb.open("localabstract:" + name, timeout: 1) {
                 guard dummyByte else { return stream }
-                if let first = try? stream.read(1) {
-                    guard first[0] == 0 else { stream.close(); throw ScrcpyError.message("Invalid scrcpy handshake") }
-                    return stream
+                do {
+                    if try stream.readForwardHandshake(timeout: 3) { return stream }
+                } catch {
+                    stream.close()
+                    throw error
                 }
                 stream.close()
             }
@@ -263,12 +284,20 @@ public final class ScrcpySession {
         guard String(decoding: answer.prefix(4), as: UTF8.self) == "OKAY" else { throw ScrcpyError.message("Remote service upload failed") }
     }
     public func send(_ bytes: Data) {
-        let accepted = lock.withValue { () -> Bool in guard !closing, !profile.viewOnly, control != nil else { return false }; controlPending += 1; return controlPending <= 256 }
-        guard accepted else { if lock.withValue({ controlPending > 256 }) { fail(ScrcpyError.message("Control queue congested")) }; return }
-        controlQueue.async { [weak self] in
-            guard let self else { return }; defer { self.lock.withValue { self.controlPending -= 1 } }
-            do { try self.lock.withValue { self.control }?.write(bytes) } catch { self.fail(error) }
-        }
+        do {
+            try lock.withValue {
+                guard !closing, !profile.viewOnly, let channel = control, try controlBatch.append(bytes) else { return }
+                controlQueue.async { [weak self] in
+                    guard let self else { return }
+                    do {
+                        // Include messages received while waiting for the preceding WRTE's OKAY.
+                        try channel.flush(timeout: 15)
+                        let batch = self.lock.withValue { self.controlBatch.take() }
+                        try channel.write(batch)
+                    } catch { self.fail(error) }
+                }
+            }
+        } catch { fail(error) }
     }
     public func key(_ code: UInt32, meta: UInt32 = 0) { send(Control.chord(code, meta: meta)) }
     public func paste(_ text: String) throws { send(try Control.paste(text)) }
@@ -305,7 +334,7 @@ public final class ScrcpySession {
         do {
             let scid = String(format: "%08x", UInt32.random(in: 1...0x7fffffff))
             shell = try adb.open("shell:" + owned("CLASSPATH=\(serverPath) app_process / com.genymobile.scrcpy.Server 5.0.1 scid=\(scid) tunnel_forward=true video=false audio=true audio_codec=aac control=false cleanup=false send_device_meta=false"))
-            drain(shell!, name: "Audio"); stream = try openSocket(adb, name: "scrcpy_" + scid, dummyByte: true)
+            drain(shell!, name: "Audio"); stream = try openSocket(adb, name: "scrcpy_" + scid, dummyByte: true, audioGeneration: epoch)
             let committed = lock.withValue { () -> Bool in guard !closing && audioEpoch == epoch && profile.forwardAudio else { return false }; audioShell = shell; audioStream = stream; return true }
             guard committed else { shell?.close(); stream?.close(); return }
             let input = stream!

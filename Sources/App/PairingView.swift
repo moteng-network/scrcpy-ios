@@ -18,28 +18,19 @@ import ScrcpyCore
     private var client: AdbPairingClient?
     private var generation=UUID()
     private var attemptedQR=false
-    private var peer: (host: String, port: Int, guid: String?)?
-    private var autoTask: Task<Void, Never>?
-    private var awaitingEndpoint: Task<Void, Never>?
-    private var probe: AdbConnection?
-    private var attemptedEndpoints: [AdbService] = []
+    private var suggestedPort=false
     var localName=""
-    var onConnect: ((String, Int) -> Void)?
     func start() {
-        discovery.onChange = { [weak self] services in self?.services=services; self?.matchQR(); self?.connectPairedEndpoint() }
+        discovery.onChange = { [weak self] services in self?.services=services; self?.matchQR(); self?.findConnectPort() }
         discovery.onError = { [weak self] in self?.discoveryFailed=true }
         discovery.start(); refreshQR()
     }
     func refreshQR() {
-        cancel(); paired=false; attemptedQR=false; connectPort=""; status=""
+        cancel(); paired=false; attemptedQR=false; suggestedPort=false; connectPort=""; status=""
         do { challenge=try PairingChallenge() } catch { status=error.localizedDescription }
     }
-    func switchMode(_ value: Bool) { guard qr != value else { return }; cancel(); qr=value; paired=false; connectPort=""; status=""; if value { refreshQR() } }
-    func cancel() {
-        generation=UUID(); client?.cancel(); client=nil; busy=false
-        autoTask?.cancel(); autoTask=nil; awaitingEndpoint?.cancel(); awaitingEndpoint=nil
-        probe?.close(); probe=nil; peer=nil; attemptedEndpoints=[]
-    }
+    func switchMode(_ value: Bool) { guard qr != value else { return }; cancel(); qr=value; paired=false; suggestedPort=false; connectPort=""; status=""; if value { refreshQR() } }
+    func cancel() { generation=UUID(); client?.cancel(); client=nil; busy=false }
     func stop() { cancel(); discovery.stop() }
     func pairCode() {
         guard code.utf8.count == 6, code.allSatisfy({ $0 >= "0" && $0 <= "9" }) else { status=L("请输入 Android 上的 6 位配对码","Enter the six-digit code shown on Android"); return }
@@ -49,50 +40,10 @@ import ScrcpyCore
         guard qr, !busy, !paired, !attemptedQR, let challenge, let service=services.first(where:{$0.pairing && $0.name == challenge.serviceName}) else { return }
         attemptedQR=true; host=service.host; pairingPort=String(service.port); pair(host:service.host,port:String(service.port),password:challenge.password)
     }
-    private func connectPairedEndpoint() {
-        guard let peer, autoTask == nil,
-              let endpoint = AdbService.pairedEndpoint(in: services, guid: peer.guid, host: peer.host, pairingPort: peer.port),
-              !attemptedEndpoints.contains(endpoint) else { return }
-        attemptedEndpoints.append(endpoint)
-        awaitingEndpoint?.cancel(); awaitingEndpoint=nil
-        busy=true
-        status=paired ? L("已配对，正在连接…","Paired. Connecting…") : L("正在确认设备授权…","Checking device authorization…")
-        let token=generation, name=localName
-        autoTask=Task {
-            for delay in [0, 400, 1000] {
-                if delay>0 { try? await Task.sleep(nanoseconds:UInt64(delay)*1_000_000) }
-                guard !Task.isCancelled, generation == token else { return }
-                do {
-                    let connection=try AdbConnection(host:endpoint.host,port:endpoint.port,identity:AdbIdentity(),clientName:name)
-                    probe=connection
-                    let accepted=await Task.detached {
-                        let timeout=DispatchWorkItem { connection.close() }
-                        DispatchQueue.global().asyncAfter(deadline:.now()+3,execute:timeout)
-                        defer { timeout.cancel(); connection.close() }
-                        do { try connection.connect(requireTLS:true); return true }
-                        catch { return false }
-                    }.value
-                    guard !Task.isCancelled, generation == token else { return }
-                    probe=nil
-                    if accepted {
-                        paired=true; busy=false; self.peer=nil; autoTask=nil
-                        onConnect?(endpoint.host,endpoint.port)
-                        return
-                    }
-                } catch { break }
-            }
-            guard !Task.isCancelled, generation == token else { return }
-            autoTask=nil; busy=false
-            if paired {
-                connectPort=String(endpoint.port)
-                status=L("已配对。暂时连不上，请检查无线调试端口。","Paired. Could not connect yet. Check the wireless debugging port.")
-            } else {
-                status=L("暂时无法确认配对。请检查 Android 的已配对设备。","Pairing could not be confirmed. Check Android’s paired devices.")
-            }
-            connectPairedEndpoint()
-        }
+    func findConnectPort() {
+        guard paired, !suggestedPort, connectPort.isEmpty else { return }
+        if let endpoint=services.first(where:{!$0.pairing && $0.host == host}) { connectPort=String(endpoint.port); suggestedPort=true }
     }
-
     private func pair(host: String, port: String, password: String) {
         guard !busy, let number=Int(port), (1...65535).contains(number) else { status=L("请输入有效的配对端口","Enter a valid pairing port"); return }
         do {
@@ -100,34 +51,16 @@ import ScrcpyCore
             self.client=client; let token=UUID(); generation=token; busy=true; status=L("正在安全配对…","Pairing securely…")
             Task.detached { [weak self] in
                 let result=Result { try client.pair(password:password) }
-                await self?.finished(result,connectionHost:host,pairingPort:number,token:token)
+                await self?.finished(result,token:token)
             }
         } catch { status=error.localizedDescription }
     }
-    private func finished(_ result: Result<String,Error>, connectionHost: String, pairingPort: Int, token: UUID) {
-        guard token == generation else { return }
-        client=nil
-        let guid: String?
+    private func finished(_ result: Result<String,Error>, token: UUID) {
+        guard token == generation else { return }; busy=false; client=nil
         switch result {
-        case .success(let identity): paired=true; guid=identity
-        case .failure(is AdbPairingResponseInterrupted) where qr: guid=nil
-        case .failure(let error):
-            busy=false
-            status=L("配对失败：","Pairing failed: ")+error.localizedDescription
-            return
+        case .success: paired=true; code=""; status=L("配对成功","Paired successfully"); findConnectPort()
+        case .failure(let error): status=L("配对失败：","Pairing failed: ")+error.localizedDescription
         }
-        code=""
-        busy=true
-        peer=(connectionHost.trimmingCharacters(in:.whitespacesAndNewlines),pairingPort,guid)
-        status=paired ? L("已配对，正在连接…","Paired. Connecting…") : L("正在确认设备授权…","Checking device authorization…")
-        awaitingEndpoint=Task {
-            try? await Task.sleep(nanoseconds:8_000_000_000)
-            guard !Task.isCancelled, generation==token else { return }
-            busy=false
-            status=paired ? L("已配对。请填写无线调试页面上的连接端口。","Paired. Enter the port shown on the Wireless debugging page.")
-                : L("暂时无法确认配对。请检查 Android 的已配对设备。","Pairing could not be confirmed. Check Android’s paired devices.")
-        }
-        connectPairedEndpoint()
     }
     var qrImage: UIImage? {
         guard let challenge else { return nil }; let filter=CIFilter.qrCodeGenerator(); filter.message=Data(challenge.qrPayload.utf8); filter.correctionLevel="M"
@@ -169,24 +102,16 @@ struct PairingView: View {
             HStack {
                 Button(L("取消","Cancel")) { dismiss() }.buttonStyle(AppButton())
                 if pair.paired {
-                    Button(L("连接设备","Connect device")) { if let port=Int(pair.connectPort) { connect(pair.host,port) } }.buttonStyle(AppButton(primary:true)).disabled(pair.busy || (Int(pair.connectPort).map { !(1...65535).contains($0) } ?? true)).accessibilityIdentifier("connectPaired")
+                    Button(L("连接设备","Connect device")) { model.hostBinding().wrappedValue=pair.host; model.portBinding().wrappedValue=pair.connectPort; dismiss(); model.connect() }.buttonStyle(AppButton(primary:true)).disabled(Int(pair.connectPort).map { !(1...65535).contains($0) } ?? true).accessibilityIdentifier("connectPaired")
                 } else if !pair.qr {
                     Button(L("配对","Pair")) { pair.localName=model.localName; pair.pairCode() }.buttonStyle(AppButton(primary:true)).disabled(pair.busy).accessibilityIdentifier("pairCodeConfirm")
                 }
             }
         }
-        .onAppear { pair.host=model.host; pair.connectPort=""; pair.localName=model.localName; pair.onConnect=connect; pair.start() }
+        .onAppear { pair.host=model.host; pair.connectPort=""; pair.localName=model.localName; pair.start() }
         .onChange(of:model.localName) { pair.localName=$0 }
-        .onDisappear { pair.onConnect=nil; pair.stop() }
+        .onDisappear { pair.stop() }
         .sheet(isPresented:$settings) { ApplicationSettings(model:model).presentationDetents([.large]) }
     }
-    private func connect(_ host: String, _ port: Int) {
-        pair.stop()
-        model.hostBinding().wrappedValue=host
-        model.portBinding().wrappedValue=String(port)
-        dismiss()
-        model.connect()
-    }
-
     private func mode(_ title: String, _ qr: Bool) -> some View { Button(title) { pair.switchMode(qr) }.buttonStyle(AppButton(primary:pair.qr == qr)).accessibilityIdentifier(qr ? "pairModeQR" : "pairModeCode") }
 }

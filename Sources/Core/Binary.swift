@@ -31,6 +31,7 @@ public struct Profile: Codable, Identifiable, Equatable {
     public var fps = 60
     public var codec = "h264"
     public var showNavigation = true
+    public var edgeGestures = true
     public var viewOnly = false
     public var syncRotation = true
     public var forwardAudio = true
@@ -48,6 +49,7 @@ public struct Profile: Codable, Identifiable, Equatable {
         bitrate = try values.decodeIfPresent(Int.self, forKey: .bitrate) ?? bitrate
         fps = try values.decodeIfPresent(Int.self, forKey: .fps) ?? fps
         codec = try values.decodeIfPresent(String.self, forKey: .codec) ?? codec
+        edgeGestures = try values.decodeIfPresent(Bool.self, forKey: .edgeGestures) ?? edgeGestures
         showNavigation = try values.decodeIfPresent(Bool.self, forKey: .showNavigation) ?? showNavigation
         viewOnly = try values.decodeIfPresent(Bool.self, forKey: .viewOnly) ?? viewOnly
         syncRotation = try values.decodeIfPresent(Bool.self, forKey: .syncRotation) ?? syncRotation

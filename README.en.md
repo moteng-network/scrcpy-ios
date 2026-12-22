@@ -14,7 +14,8 @@ Apple silicon Macs (M1 or later, macOS 13+) can install the same iOS app from th
 - Multiple connection profiles, including host, port, video quality, control options, and optional HTTP(S) / SOCKS5 proxies.
 - H.264 / H.265 video, touch, multitouch, Back / Home / Recents.
 - Six-row QWERTY keyboard: two control rows, three letter/symbol rows, and a bottom row with Space and Enter. Ctrl / Alt / Shift / Win / Fn; swipe up for symbols, down for capitals.
-- Inward edge gestures: either side for Back, bottom for Home, top for Quick Settings. Adaptive landscape layout, optional orientation sync and manual rotation.
+- Experimental AI control is off by default. Enable it in Settings and bring your own API key. The app charges no extra fee. Your provider receives task instructions and screen content and may bill for usage.
+- Optional inward edge gestures: either side for Back, bottom for Home, top for Quick Settings. Adaptive landscape layout, optional orientation sync and manual rotation.
 - Independent remote audio and local microphone switches. Remote playback defaults on; microphone forwarding defaults off.
 - Runtime settings, view-only mode, keep-awake, disconnect confirmation, and English / Simplified Chinese with system-language support.
 
