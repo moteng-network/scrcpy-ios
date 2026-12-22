@@ -55,7 +55,9 @@ struct AIModelMenu: View {
                 if !compact { Spacer(minLength: 4) }
                 Image(systemName:compact ? "chevron.down" : "chevron.up.chevron.down").font(.caption2.weight(.bold))
             }
-            .padding(compact ? 0 : 12).frame(minHeight:compact ? 38 : 0)
+            .padding(compact ? 0 : 12)
+            .frame(maxWidth:.infinity,minHeight:compact ? 44 : 0,alignment:.leading)
+            .contentShape(Rectangle())
             .background(compact ? Color.clear : Theme.field,in:RoundedRectangle(cornerRadius:12))
         }.accessibilityLabel(title)
         .disabled(disabled || configuration.choices.isEmpty)

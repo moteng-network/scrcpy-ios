@@ -265,7 +265,7 @@ struct AIControlTray: View {
         HStack(spacing:0) {
             Image(systemName:"line.3.horizontal")
                 .font(.system(size:15,weight:.medium)).foregroundStyle(Theme.muted)
-                .frame(width:32,height:42).contentShape(Rectangle())
+                .frame(width:32,height:44).contentShape(Rectangle())
             .highPriorityGesture(DragGesture(minimumDistance:4,coordinateSpace:.named(traySpace))
                 .updating($moveDelta) { value,delta,_ in delta=value.translation }
                 .onEnded { saveOrigin(windowRect(in:size,moving:$0.translation),in:size) })
@@ -282,7 +282,7 @@ struct AIControlTray: View {
             Button {
                 editing=false;saveDraft();book.create();changedConversation()
             } label: {
-                Image(systemName:"plus").font(.system(size:15,weight:.semibold)).frame(width:38,height:42)
+                Image(systemName:"plus").font(.system(size:15,weight:.semibold)).frame(width:44,height:44).contentShape(Rectangle())
             }.buttonStyle(.plain).foregroundStyle(Theme.accent)
                 .accessibilityLabel(L("新建会话","New conversation"))
                 .accessibilityIdentifier("aiTrayNewConversation").disabled(running != nil)
@@ -290,13 +290,13 @@ struct AIControlTray: View {
                 editing=false;managingConversations=true
             } label: {
                 Image(systemName:"bubble.left.and.bubble.right").font(.system(size:16))
-                    .frame(width:38,height:42)
+                    .frame(width:44,height:44).contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityLabel(L("切换会话","Conversations"))
                 .accessibilityIdentifier("aiConversations").disabled(running != nil)
             options
             Button { pinned.toggle() } label: {
                 Image(systemName:pinned ? "pin.fill" : "pin")
-                    .foregroundStyle(pinned ? Theme.accent : Theme.muted).frame(width:38,height:42)
+                    .foregroundStyle(pinned ? Theme.accent : Theme.muted).frame(width:44,height:44).contentShape(Rectangle())
             }.buttonStyle(.plain)
                 .accessibilityLabel(pinned ? L("取消钉住","Unpin AI tray") : L("钉住","Pin AI tray"))
                 .accessibilityIdentifier("aiTrayPin")
@@ -458,7 +458,8 @@ struct AIControlTray: View {
 
     private var options: some View {
         Menu { settingsActions } label: {
-            Image(systemName:"ellipsis").foregroundStyle(.white).frame(width:38,height:42)
+            Image(systemName:"ellipsis").font(.system(size:18,weight:.semibold)).foregroundStyle(.white)
+                .frame(width:44,height:44).contentShape(Rectangle())
         }.accessibilityLabel(L("AI 选项","AI options")).accessibilityIdentifier("aiTrayOptions")
     }
 

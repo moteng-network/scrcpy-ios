@@ -372,6 +372,37 @@ final class TrayLayoutUITests: XCTestCase {
         XCTAssertTrue(delete.waitForNonExistence(timeout:5))
     }
 
+    func testAIHeaderHitTargets() {
+        let app=launch(mirror:true,ai:true)
+        let settings=app.buttons["runtimeSettings"]
+        XCTAssertTrue(settings.waitForExistence(timeout:15))
+        settings.tap()
+        let ai=app.buttons["aiControl"]
+        XCTAssertTrue(ai.waitForExistence(timeout:5))
+        if !ai.isHittable { app.swipeUp() }
+        ai.tap()
+        let menu=app.buttons["aiTrayOptions"]
+        XCTAssertTrue(menu.waitForExistence(timeout:8))
+        XCTAssertTrue(app.buttons["runtimeDone"].waitForNonExistence(timeout:8))
+        // Tap the padding, not the three dots in the center.
+        menu.coordinate(withNormalizedOffset:CGVector(dx:0.5,dy:0.5)).withOffset(CGVector(dx:-15,dy:-15)).tap()
+        let collapse=app.buttons["Collapse tray"]
+        XCTAssertTrue(collapse.waitForExistence(timeout:4))
+        collapse.tap()
+        let expand=app.buttons["aiTrayExpand"]
+        XCTAssertTrue(expand.waitForExistence(timeout:4))
+        expand.tap()
+        for id in ["aiTrayNewConversation","aiConversations","aiTrayOptions","aiTrayPin"] {
+            let button=app.buttons[id]
+            XCTAssertGreaterThanOrEqual(button.frame.width,44,id)
+            XCTAssertGreaterThanOrEqual(button.frame.height,44,id)
+        }
+        let pin=app.buttons["aiTrayPin"]
+        let before=pin.label
+        pin.coordinate(withNormalizedOffset:CGVector(dx:0.5,dy:0.5)).withOffset(CGVector(dx:15,dy:15)).tap()
+        XCTAssertNotEqual(pin.label,before)
+    }
+
     func testAIMessageFormatting() {
         let app=XCUIApplication()
         app.launchArguments=["--ui-test-mirror","--ui-test-reset","--ui-test-ai","--ui-test-ai-sample","--ui-test-ai-markdown","-language","zh","-AppleLanguages","(zh-Hans)","-AppleLocale","zh_CN"]
