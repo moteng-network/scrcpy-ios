@@ -372,6 +372,35 @@ final class TrayLayoutUITests: XCTestCase {
         XCTAssertTrue(delete.waitForNonExistence(timeout:5))
     }
 
+    func testAIMessageFormatting() {
+        let app=XCUIApplication()
+        app.launchArguments=["--ui-test-mirror","--ui-test-reset","--ui-test-ai","--ui-test-ai-sample","--ui-test-ai-markdown","-language","zh","-AppleLanguages","(zh-Hans)","-AppleLocale","zh_CN"]
+        app.launchEnvironment["SCRCPY_AI_TEST_STORE"]=UUID().uuidString
+        app.launch()
+        app.buttons["runtimeSettings"].tap()
+        let ai=app.buttons["aiControl"]
+        XCTAssertTrue(ai.waitForExistence(timeout:5))
+        if !ai.isHittable { app.swipeUp() }
+        ai.tap()
+        let details=app.buttons["aiTurnDetails"].firstMatch
+        XCTAssertTrue(details.waitForExistence(timeout:8))
+        details.tap()
+        let links=app.descendants(matching:.any).matching(NSPredicate(format:"label == %@", "查看说明"))
+        XCTAssertTrue(links.firstMatch.waitForExistence(timeout:6))
+        snapshot("ai-markdown")
+        links.firstMatch.tap()
+        XCTAssertTrue(app.alerts.firstMatch.waitForExistence(timeout:4))
+        XCTAssertTrue(app.alerts.staticTexts["https://example.org/help"].exists)
+        app.alerts.buttons["取消"].tap()
+        let rich=app.buttons.matching(identifier:"aiCopyRich")
+        let plain=app.buttons.matching(identifier:"aiCopyPlain")
+        XCTAssertEqual(rich.count,2)
+        rich.element(boundBy:1).tap()
+        XCTAssertTrue(app.staticTexts["已复制富文本"].exists)
+        plain.element(boundBy:1).tap()
+        XCTAssertTrue(app.staticTexts["已复制原文"].exists)
+    }
+
     func testAIConversationDraftAndModelSwitch() {
         let app=XCUIApplication()
         app.launchArguments=["--ui-test-mirror","--ui-test-reset","--ui-test-ai","--ui-test-ai-sample","-language","zh","-AppleLanguages","(zh-Hans)","-AppleLocale","zh_CN"]

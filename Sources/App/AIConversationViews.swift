@@ -70,7 +70,7 @@ struct AIConversationPicker: View {
                         Text(thread.title).font(.subheadline.weight(.semibold)).lineLimit(1)
                     }
                     if !preview.isEmpty {
-                        Text(preview).lineLimit(1).font(.caption).foregroundStyle(Theme.muted)
+                        Text(verbatim:AIMessage(preview).preview).lineLimit(1).font(.caption).foregroundStyle(Theme.muted)
                     }
                     if let date=thread.updatedAt {
                         Text(date.formatted(date:.abbreviated,time:.shortened)).font(.caption2).foregroundStyle(Theme.muted)
@@ -95,9 +95,13 @@ struct AITurnDetails: View {
     var body: some View {
         SheetPanel(title:L("任务详情","Task details"),subtitle:"",model:model,alignToBottom:false) {
             VStack(alignment:.leading,spacing:16) {
-                Text(turn.instruction).font(.headline).textSelection(.enabled)
+                AIMessageBubble(source:turn.instruction,user:true)
                 if !turn.outcome.isEmpty {
-                    Text(turn.outcome).font(.subheadline).textSelection(.enabled)
+                    if turn.phase == .completed {
+                        AIMessageBubble(source:turn.outcome)
+                    } else {
+                        Text(turn.outcome).font(.subheadline).textSelection(.enabled)
+                    }
                 }
                 AppCard {
                     if let sent=turn.sentAt {

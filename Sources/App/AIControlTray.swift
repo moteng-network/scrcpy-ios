@@ -449,7 +449,7 @@ struct AIControlTray: View {
                     .onChange(of:turns.count) { _ in if let last=turns.last { scroll.scrollTo(last.id,anchor:.bottom) } }
                 }
             } else if let turn=displayedTurn, turn.phase != .failed && turn.phase != .running && !turn.outcome.isEmpty {
-                Text(turn.outcome).font(.subheadline).lineLimit(3)
+                Text(verbatim:AIMessage(turn.outcome).preview).font(.subheadline).lineLimit(3)
                     .frame(maxWidth:.infinity,alignment:.leading)
                     .onTapGesture { historyExpanded=true }
             }
@@ -464,13 +464,13 @@ struct AIControlTray: View {
 
     private func historyRow(_ turn: AITrayTurn) -> some View {
         VStack(alignment:.leading,spacing:6) {
-            Text(turn.instruction).font(.subheadline).textSelection(.enabled)
-                .padding(.horizontal,12).padding(.vertical,9)
-                .background(Theme.accent.opacity(0.14),in:RoundedRectangle(cornerRadius:14))
-                .padding(.leading,20).frame(maxWidth:.infinity,alignment:.trailing)
+            AIMessageBubble(source:turn.instruction,user:true)
             if turn.id != displayedFailure?.id && !turn.outcome.isEmpty {
-                Text(turn.outcome).font(.subheadline).textSelection(.enabled)
-                    .fixedSize(horizontal:false,vertical:true)
+                if turn.phase == .completed {
+                    AIMessageBubble(source:turn.outcome)
+                } else {
+                    Text(turn.outcome).font(.subheadline).textSelection(.enabled)
+                }
                 retryButton(turn)
             }
             HStack {

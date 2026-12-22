@@ -104,6 +104,9 @@ private final class ProfileStore {
                     turn=AITrayTurn(instruction:"手机还剩多少存储空间？",skillID:nil)
                     turn.phase = .completed
                     turn.outcome="还剩 46.8 GB，共 128 GB。照片和视频占用最多，约 37 GB。可以先清理下载目录里不再需要的文件。"
+                    if CommandLine.arguments.contains("--ui-test-ai-markdown") {
+                        turn.outcome="## 存储空间\n\n还剩 **46.8 GB**。\n\n[查看说明](https://example.org/help)"
+                    }
                     turn.activity=["打开存储设置","读取存储空间"]
                 } else {
                     provider.name="UI test"
