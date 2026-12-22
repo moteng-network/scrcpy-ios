@@ -1,0 +1,12 @@
+{
+  "version": "1.3.0",
+  "build": "13",
+  "whatsNew": {
+    "en-US": "• Try experimental AI control on your Android device. Enable it in Settings and connect your own model provider. The app charges no extra fee. Provider usage fees may apply.\n• Keep separate conversations, follow up on interrupted tasks and copy formatted replies or the original Markdown.\n• Improved ADB compatibility and responsiveness for touch and keyboard input.",
+    "zh-Hans": "• 新增实验性 AI 控制，可用自然语言操作已连接的 Android 设备。默认关闭，在设置中开启并配置自己的模型服务即可使用。App 不额外收费，模型服务商可能按用量收费。\n• 支持多会话、继续中断的任务，以及复制带排版的回复或 Markdown 原文。\n• 改善 ADB 连接兼容性和触控、键盘输入的响应速度。"
+  },
+  "betaDescription": {
+    "en-US": "• Try experimental AI control on your Android device. Enable it in Settings and connect your own model provider. The app charges no extra fee. Provider usage fees may apply.\n• Keep separate conversations, follow up on interrupted tasks and copy formatted replies or the original Markdown.\n• Improved ADB compatibility and responsiveness for touch and keyboard input.",
+    "zh-Hans": "• 新增实验性 AI 控制，可用自然语言操作已连接的 Android 设备。默认关闭，在设置中开启并配置自己的模型服务即可使用。App 不额外收费，模型服务商可能按用量收费。\n• 支持多会话、继续中断的任务，以及复制带排版的回复或 Markdown 原文。\n• 改善 ADB 连接兼容性和触控、键盘输入的响应速度。"
+  }
+}

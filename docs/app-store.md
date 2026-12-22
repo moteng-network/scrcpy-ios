@@ -10,6 +10,10 @@
 
 源码版本为 **1.2.0 (12)**，新增放大地图、贴边把手和按连接保存的代理。中英文更新说明见 [版本资料](../appstore/releases/1.2.0.json)。审核和上线状态以 App Store Connect 为准。
 
+## 1.3.0 更新
+
+源码版本为 **1.3.0 (13)**，新增默认关闭的实验性 AI 控制，改善 ADB 兼容性及输入响应。中英文说明见 [版本资料](../appstore/releases/1.3.0.json)。实际审核和发布状态以 App Store Connect 为准。
+
 ## 当前完成项
 
 - Bundle ID 为 `cn.oh-my-term.scrcpy`；App ID、App Store profile 和签名证书必须归属项目指定的 Apple 开发者团队。描述文件与账号信息仅保存在私有配置。

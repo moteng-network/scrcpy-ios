@@ -25,4 +25,8 @@ Support: https://scrcpy.oh-my-term.cn/support.html
 Privacy: https://scrcpy.oh-my-term.cn/privacy.html
 Source: https://github.com/moteng-network/scrcpy-ios
 
-Version 1.1.0 adds the movable quick-action tray, local zoom and pan, Picture in Picture, adaptive full-height settings, screen wake and a power key. Open the side handle, then More for screen controls and Picture in Picture. Screen off only disables the physical Android display while mirroring continues; Power key follows the Android power button behavior.
+## Optional AI control in 1.3.0
+
+AI control is experimental, off by default and unnecessary for mirroring or manual control. In Settings, turn on AI control and configure a compatible HTTPS model provider with your own API key. With an authorized Android device connected, open the AI tray and enter a task. The app charges no extra fee. The provider may charge for usage. View-only sessions do not allow AI actions.
+
+When a task is sent, the selected provider receives the instruction, recent conversation context, Android UI text and tool results. Screenshots can be sent when image input and the screenshot tool are enabled. Voice input is transcribed on device. City lookup is permission-based and shares the city, not coordinates. External MCP tool calls require confirmation. Users can stop a task and turn off AI control at any time.
