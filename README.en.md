@@ -2,17 +2,32 @@
 
 [简体中文](README.md) · [Website](https://scrcpy.oh-my-term.cn/) · [Documentation](docs/README.md) · [Android app](https://github.com/moteng-network/scrcpy-apk)
 
-View and control an Android phone from an iPhone or iPad. Native SwiftUI interface, direct network ADB, and system VideoToolbox decoding; no relay server required.
+View and control an Android phone directly from an iPhone or iPad. Built with native SwiftUI, direct network ADB, and hardware-accelerated VideoToolbox decoding — no relay server, no computer in the middle, and no persistent app installed on Android.
 
-**1.0.0 is available on the [App Store](https://apps.apple.com/app/id6832577723)** as a US$0.99 one-time purchase. Requires iOS / iPadOS 16 or later.
+## Why scrcpy-ios
 
-Version 1.1.0 adds the quick-action tray, zoom, Picture in Picture, full-height settings and remote wake controls. See the [release notes](appstore/releases/1.1.0.json).
+- **Direct, low-latency, zero relay**: Uses the official scrcpy protocol with hardware H.264 / H.265 VideoToolbox decoding. Video, audio, and input travel directly between your devices with no developer relay server, ads, or analytics SDKs.
+- **Ready-to-use wireless ADB & proxies**: Built-in Android 11+ QR / six-digit pairing with TLS 1.3 encryption, plus classic TCP ADB and `altdb` compatibility. Save multiple device profiles with per-connection HTTP(S) / SOCKS5 proxies for remote networks.
+- **Controls built for touchscreens**: Full six-row QWERTY keyboard (Ctrl / Alt / Shift / Win / Fn, swipe up for symbols, swipe down for capitals), customizable edge-docked quick-action tray, zoom slider with a live zoomed overview map, Picture in Picture, optional edge gestures, adaptive landscape layout, and remote screen wake / off / power controls.
+- **Independent two-way audio**: Toggle remote system audio playback and local microphone forwarding independently at runtime without restarting the video stream.
+- **Experimental AI control with no extra IAP**: Off by default; enable in Settings and bring your own OpenAI-compatible or Anthropic API key to operate Android with natural language. Supports built-in tools, Skills, MCP servers, searchable multi-turn conversations, automatic retries, and Markdown rendering with rich/plain copy. No extra in-app purchase is charged (provider usage fees may apply).
+- **Open source & one-time purchase**: GPL-3.0 licensed so you can build from source, or get it from the [App Store](https://apps.apple.com/app/id6832577723) for a one-time US$0.99 purchase covering iPhone, iPad, and Apple silicon Macs, alongside the open-source [Android client](https://github.com/moteng-network/scrcpy-apk).
+
+## Current release & download
+
+**Version 1.3.0 is now live on the [App Store](https://apps.apple.com/app/id6832577723)** as a US$0.99 one-time purchase. Requires iOS / iPadOS 16 or later.
+
+- **1.3.0**: Experimental opt-in AI control (bring your own API key, no IAP), multi-conversation history with Markdown rendering and rich/original copy, and improved ADB compatibility and input responsiveness. See [1.3.0 release notes](appstore/releases/1.3.0.json).
+- **1.2.0**: Draggable, resizable, pinnable zoom overview map, viewport-docked handles, local IP picker, and per-connection HTTP(S) / SOCKS5 proxies. See [1.2.0 release notes](appstore/releases/1.2.0.json).
+- **1.1.0**: Quick-action tray, zoom, Picture in Picture, full-height settings, and remote wake / display controls. See [1.1.0 release notes](appstore/releases/1.1.0.json).
 
 Apple silicon Macs (M1 or later, macOS 13+) can install the same iOS app from the App Store and run it as an iPad app. Full functionality has not yet been tested on a physical Mac. See [Support](https://scrcpy.oh-my-term.cn/support.html) for installation and purchase details.
 
+## Features
+
 - Android 11+ wireless debugging: QR code / six-digit pairing code, TLS 1.3 connections, and a customizable client name.
 - Multiple connection profiles, including host, port, video quality, control options, and optional HTTP(S) / SOCKS5 proxies.
-- H.264 / H.265 video, touch, multitouch, Back / Home / Recents.
+- H.264 / H.265 video, touch, multitouch, Back / Home / Recents, quick-action tray, zoom slider, zoomed overview map, and Picture in Picture.
 - Six-row QWERTY keyboard: two control rows, three letter/symbol rows, and a bottom row with Space and Enter. Ctrl / Alt / Shift / Win / Fn; swipe up for symbols, down for capitals.
 - Experimental AI control is off by default. Enable it in Settings and bring your own API key. The app charges no extra fee. Your provider receives task instructions and screen content and may bill for usage.
 - Optional inward edge gestures: either side for Back, bottom for Home, top for Quick Settings. Adaptive landscape layout, optional orientation sync and manual rotation.
