@@ -101,12 +101,12 @@
         或重开无线调试后，连接端口可能改变。
     </p>
     <h2>
-     支持 USB 或互联网连接吗？
+     支持 USB、代理或跨网络连接吗？
     </h2>
     <p>
      Android 客户端支持兼容 USB Host 与线材的 USB ADB，首次需要授权；iOS
-        暂不支持 USB 直连。跨网络可自行使用 Tailscale、EasyTier
-        等组网软件，让设备之间互通，再填写地址与连接端口。不要把未加密的经典 TCP
+        暂不支持 USB 直连。每个连接配置都支持单独设置 HTTP CONNECT、HTTPS CONNECT 或 SOCKS5 代理（含可选用户名和密码）；也可以自行使用 Tailscale、EasyTier
+        等组网软件让设备互通，再填写地址与连接端口。不要把未加密的经典 TCP
         ADB 暴露到公网。
     </p>
     <h2>
@@ -118,6 +118,16 @@
         的音频策略可能限制采集；受保护内容也可能不允许画面或声音转发。
     </p>
     <h2>
+     实验性 AI 控制如何开启？是否额外收费？
+    </h2>
+    <p>
+     AI 控制默认关闭，在首页「设置」中打开「AI 控制（实验性）」并配置你自己的 OpenAI 兼容或 Anthropic 模型 API 密钥即可使用。App 本身不收额外内购费用，模型调用费由你选择的提供商按用量结算。执行任务时，指令、界面控件文字与按需读取的投屏截图会发送给你配置的提供商，详见
+     <a href="privacy.html">
+      隐私政策
+     </a>
+     。
+    </p>
+    <h2>
      文档与反馈
     </h2>
     <p>
@@ -126,7 +136,7 @@
      </a>
      ·
      <a href="https://github.com/moteng-network/scrcpy-apk">
-      Android 文档与下载
+      Android 文档与源码
      </a>
     </p>
     <p>
@@ -187,13 +197,14 @@
           or restarting wireless debugging.
     </p>
     <h2>
-     USB and remote networks
+     USB, proxies and remote networks
     </h2>
     <p>
      The Android client supports USB ADB with a compatible USB Host device
-          and cable. The iOS client does not currently support direct USB. For
-          connections across networks, use your own VPN or software such as
-          Tailscale or EasyTier to make the devices reachable, then enter the
+          and cable. The iOS client does not currently support direct USB. Each
+          connection profile also supports an optional HTTP CONNECT, HTTPS CONNECT
+          or SOCKS5 proxy (with optional credentials), or you can use your own
+          VPN / mesh network such as Tailscale or EasyTier and enter the reachable
           address and port. Never expose unencrypted classic TCP ADB directly to
           the internet.
     </p>
@@ -206,6 +217,20 @@
           permission. Android versions, manufacturers and individual app
           policies can limit capture. Protected content may block video or audio
           forwarding.
+    </p>
+    <h2>
+     How do I enable experimental AI control? Does it cost extra?
+    </h2>
+    <p>
+     AI control is off by default. Turn on <strong>AI control (experimental)</strong>
+          in Settings and add your own OpenAI-compatible or Anthropic API key.
+          The app charges no extra in-app purchase; your model provider may bill
+          for API usage. During tasks, your instructions, on-screen UI text and
+          any optional screenshots are sent to your chosen provider. See the
+     <a href="privacy.html">
+      Privacy Policy
+     </a>
+     for details.
     </p>
     <h2>
      Documentation and feedback
